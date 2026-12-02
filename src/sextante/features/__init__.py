@@ -10,7 +10,7 @@ from .autointerp import (
     interpret_feature,
 )
 from .examples import SampleActivations, patch_grid, sample_activations, token_activations
-from .render import grid_to_image, heatmap_overlay, tokens_html
+from .render import grid_to_image, heatmap_overlay, image_data_uri, tokens_html
 from .scan import FeatureScan, scan_features
 from .stats import Association, auroc, correlation_ratio, feature_table, metadata_association
 
@@ -29,6 +29,7 @@ __all__ = [
     "feature_table",
     "grid_to_image",
     "heatmap_overlay",
+    "image_data_uri",
     "interpret_feature",
     "metadata_association",
     "patch_grid",

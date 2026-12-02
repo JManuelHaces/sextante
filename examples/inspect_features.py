@@ -79,10 +79,6 @@ def main() -> None:
     scan = scan_features(store, sae, rows=sae.cfg.metadata.get("rows", "all"))
     scan.save(args.out / "scan")
     table = feature_table(scan, store.samples, nuisance=args.nuisance, targets=args.targets)
-    with open(args.out / "features.csv", "w", newline="") as fh:
-        writer = csv.DictWriter(fh, fieldnames=list(table[0]))
-        writer.writeheader()
-        writer.writerows(table)
 
     alive = [row for row in table if row["label"] != "dead"]
     chosen = sorted(alive, key=lambda r: -float(r[args.rank_by]))[: args.top]
@@ -142,6 +138,12 @@ def main() -> None:
         + "".join(sections)
     )
     (args.out / "index.html").write_text(page, encoding="utf-8")
+    # written last so it includes the autointerp explanations
+    with open(args.out / "features.csv", "w", newline="") as fh:
+        fields = list(dict.fromkeys(k for row in table for k in row))
+        writer = csv.DictWriter(fh, fieldnames=fields)
+        writer.writeheader()
+        writer.writerows(table)
     print(f"wrote {args.out / 'index.html'}")
 
 

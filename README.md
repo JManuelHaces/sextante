@@ -7,8 +7,12 @@ internals (vision encoder, multimodal projector, language model) so you can see 
 represents and why it writes what it writes. It is built for medical VLMs (MedGemma,
 LLaVA-Med) but works with any Hugging Face VLM once you describe it with a small adapter.
 
-> Status: pre-alpha. `adapters`, `activations`, `sae` and `features` work today;
-> `validation`, `intervene` and `transfer` are planned (see [docs/plan.md](docs/plan.md)).
+> Status: pre-alpha. `adapters`, `activations`, `sae`, `features` and `validation` work
+> today; `intervene` and `transfer` are planned (see [docs/plan.md](docs/plan.md)).
+
+[`notebooks/tour.ipynb`](notebooks/tour.ipynb) runs the whole pipeline on a small VLM
+with a synthetic dataset on one GPU, and it is saved with its outputs, so you can
+read it without running it.
 
 ## Install
 
@@ -23,7 +27,8 @@ git clone https://github.com/JManuelHaces/sextante && cd sextante && uv sync
 import sextante
 from transformers import AutoModelForImageTextToText
 
-model = AutoModelForImageTextToText.from_pretrained("google/medgemma-4b-it", device_map="cuda")
+model = AutoModelForImageTextToText.from_pretrained("google/medgemma-4b-it", dtype="bfloat16")
+model = model.to("cuda").eval()
 
 mm = sextante.resolve(model)  # auto-detects the "gemma3" adapter
 print(mm.point_names()[:3], "...")  # ['vision.0', 'vision.1', 'vision.2'] ...
@@ -148,6 +153,43 @@ features and an HTML page of top examples with heatmaps.
 
 The `label` column is a screen for what to inspect first, not a test: on a confounded
 dataset (a finding concentrated in one hospital) nuisance and target associations mix.
+
+## Clinical validation
+
+Clinicians annotate features in a self-contained HTML page (no server, no internet).
+Each feature shows its top examples with heatmaps and highlighted report tokens. After
+it come a short questionnaire (free description, concept category, clinical relevance,
+confidence, and whether the autointerp explanation matches) and a blinded detection
+task: held-out activating samples are mixed with non-activating ones, all without
+highlights.
+
+```python
+from sextante.validation import (
+    export_package, load_annotations, summarize, feature_summary, ValidationPackage,
+)
+
+pkg = export_package(store, sae, scan, features, "out/pkg-01", tokenizer=tokenizer,
+                     image_root="data", language="es", explanations=explanations)
+# send out/pkg-01/index.html; keep key.json (feature codes, detection answers) private
+
+ann = load_annotations("out/answers-01")  # answers-*.json downloaded from the page, or CSV
+summarize(ann, pkg)        # per question: Krippendorff's alpha (bootstrap CI), Fleiss'
+                           # kappa, pairwise Cohen's kappa, % agreement; human detection
+feature_summary(ann, pkg)  # one row per feature: consensus answers, share agreeing,
+                           # human vs. LLM detection score
+```
+
+- Features appear under shuffled codes (`F01`, ...), so neither the feature index nor
+  any automatic label hints at the answer. The autointerp explanation is revealed only
+  after the annotator has written their own description.
+- Scale questions use ordinal alpha and quadratically weighted kappa; choice questions
+  use nominal statistics. The agreement functions (`cohen_kappa`, `fleiss_kappa`,
+  `krippendorff_alpha`, `bootstrap_ci`) also work on plain lists.
+- Questions are configurable (`Question`); `default_questions("es")` gives the
+  questionnaire in Spanish.
+
+See [`examples/validation_package.py`](examples/validation_package.py) (`export` and
+`evaluate` subcommands).
 
 ## Store format
 

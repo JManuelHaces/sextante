@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import base64
 import html
+import io
 from collections.abc import Sequence
 
 import numpy as np
@@ -73,3 +75,12 @@ def grid_to_image(grid: Tensor, *, vmax: float | None = None, size: int = 224) -
     scale = vmax if vmax is not None else float(g.max())
     norm = (g / scale).clamp(0, 1).numpy() if scale > 0 else torch.zeros_like(g).numpy()
     return Image.fromarray(colormap(norm)).resize((size, size), Image.Resampling.NEAREST)
+
+
+def image_data_uri(image: Image.Image, *, size: int = 256, quality: int = 85) -> str:
+    """A JPEG ``data:`` URI of ``image`` shrunk to fit ``size`` px (for self-contained HTML)."""
+    image = image.convert("RGB")
+    image.thumbnail((size, size))
+    buf = io.BytesIO()
+    image.save(buf, format="JPEG", quality=quality)
+    return "data:image/jpeg;base64," + base64.b64encode(buf.getvalue()).decode()
