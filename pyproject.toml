@@ -32,6 +32,13 @@ dev = [
     "pytest>=8",
     "ruff>=0.6",
 ]
+notebook = [
+    "jupyterlab>=4",
+    "ipykernel>=6",
+    "matplotlib>=3.8",
+    "nbconvert>=7",
+    "pandas>=2",
+]
 
 [build-system]
 requires = ["uv_build>=0.13.8,<0.14.0"]
@@ -51,3 +58,6 @@ target-version = "py310"
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B", "SIM"]
 ignore = ["SIM117"]
+
+[tool.ruff.lint.per-file-ignores]
+"notebooks/*" = ["E501"]

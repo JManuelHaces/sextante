@@ -93,8 +93,8 @@ def _format_meta(meta: dict[str, Any]) -> str:
 
 EXPLAIN_TEMPLATE = """\
 You are interpreting one latent feature of a sparse autoencoder trained on the internal \
-activations of a medical vision-language model that reads {modality} images and writes \
-radiology-style reports.
+activations of a vision-language model that reads {modality} images and writes reports \
+about them.
 
 Below are the samples where the feature is most active. In each report, tokens where the \
 feature fires are marked as «token»(level), with level from 1 to 10 relative to the \
@@ -152,7 +152,7 @@ def explain(
 
 
 DETECT_TEMPLATE = """\
-A latent feature of a medical vision-language model has this explanation:
+A latent feature of a vision-language model has this explanation:
 
 "{explanation}"
 

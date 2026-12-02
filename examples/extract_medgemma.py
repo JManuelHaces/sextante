@@ -63,7 +63,7 @@ def batches(
             tokenize=True,
             return_dict=True,
             return_tensors="pt",
-            padding=True,
+            processor_kwargs={"padding": True},
         )
         inputs["meta"] = [
             {k: v for k, v in s.items() if k != "prompt"} | {"prompt": s.get("prompt", prompt)}
@@ -90,9 +90,11 @@ def main() -> None:
     sextante.get_logger()
     samples = read_jsonl(args.data)[: args.limit]
     processor = AutoProcessor.from_pretrained(args.model)
-    model = AutoModelForImageTextToText.from_pretrained(
-        args.model, torch_dtype=torch.bfloat16, device_map="cuda"
-    ).eval()
+    model = (
+        AutoModelForImageTextToText.from_pretrained(args.model, dtype=torch.bfloat16)
+        .to("cuda")
+        .eval()
+    )
     print(sextante.resolve(model))
 
     image_root = args.image_root or args.data.parent

@@ -14,3 +14,5 @@ out/
 data/
 *.safetensors
 wandb/
+notebooks/runs/
+runs/

@@ -67,9 +67,30 @@ def sample_activations(
     )
 
 
+def _incremental_decode(tokenizer: Tokenizer, ids: list[int]) -> list[str]:
+    """Text contributed by each token, from decoding growing prefixes.
+
+    Decoding token by token breaks characters that span several tokens (byte-level BPE
+    splits "í" into two byte tokens). Decoding prefixes and taking the difference gives
+    each token the exact text it completes; a token that ends mid-character gets "".
+    """
+    out, done = [], ""
+    for i in range(len(ids)):
+        text = tokenizer.decode(ids[: i + 1], clean_up_tokenization_spaces=False)
+        if text.endswith("�"):  # incomplete UTF-8 sequence, wait for the next token
+            out.append("")
+            continue
+        piece = text[len(done) :] if text.startswith(done) else tokenizer.decode([ids[i]])
+        out.append(piece)
+        done = text
+    return out
+
+
 def _token_text(tokenizer: Tokenizer | None) -> Callable[[list[int]], list[str]]:
     if tokenizer is None:
         return lambda ids: [f"<{i}>" for i in ids]
+    if hasattr(tokenizer, "decode"):
+        return lambda ids: _incremental_decode(tokenizer, ids)
     if hasattr(tokenizer, "convert_ids_to_tokens"):
 
         def convert(ids: list[int]) -> list[str]:

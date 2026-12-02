@@ -144,6 +144,30 @@ def test_sample_activations_and_tokens(gemma_store, sae32):
     assert token_activations(sa)[0][0].startswith("<")
 
 
+def test_token_text_byte_level_bpe():
+    """Accented characters split across byte tokens must come out whole (Qwen/GPT-2 style)."""
+    from tokenizers import Tokenizer, decoders, models, pre_tokenizers, trainers
+    from transformers import PreTrainedTokenizerFast
+
+    from sextante.features.examples import _token_text
+
+    raw = Tokenizer(models.BPE())
+    raw.pre_tokenizer = pre_tokenizers.ByteLevel(add_prefix_space=False)
+    raw.decoder = decoders.ByteLevel()
+    raw.train_from_iterator(
+        ["Un círculo rojo a la izquierda.", "A red circle on the left."],
+        trainers.BpeTrainer(vocab_size=270, initial_alphabet=pre_tokenizers.ByteLevel.alphabet()),
+    )
+    tok = PreTrainedTokenizerFast(tokenizer_object=raw)
+    text = "Un círculo azul, sí."
+    ids = tok(text)["input_ids"]
+    pieces = _token_text(tok)(ids)
+    assert len(pieces) == len(ids)
+    assert "".join(pieces) == text
+    assert not any("�" in p or "Ã" in p for p in pieces)
+    assert sum(p == "" for p in pieces) >= 1  # a byte token that ends mid-character
+
+
 def test_patch_grid_llm_and_projector(gemma_store, sae32):
     sa = sample_activations(gemma_store, sae32, "llm.1", 0, 2)
     grid = patch_grid(sa)
