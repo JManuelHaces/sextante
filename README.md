@@ -7,8 +7,8 @@ internals (vision encoder, multimodal projector, language model) so you can see 
 represents and why it writes what it writes. It is built for medical VLMs (MedGemma,
 LLaVA-Med) but works with any Hugging Face VLM once you describe it with a small adapter.
 
-> Status: pre-alpha. `adapters`, `activations`, `sae`, `features` and `validation` work
-> today; `intervene` and `transfer` are planned (see [docs/plan.md](docs/plan.md)).
+> Status: pre-alpha. `adapters`, `activations`, `sae`, `features`, `validation` and
+> `intervene` work today; `transfer` is planned (see [docs/plan.md](docs/plan.md)).
 
 [`notebooks/tour.ipynb`](notebooks/tour.ipynb) runs the whole pipeline on a small VLM
 with a synthetic dataset on one GPU, and it is saved with its outputs, so you can
@@ -164,19 +164,29 @@ task: held-out activating samples are mixed with non-activating ones, all withou
 highlights.
 
 ```python
-from sextante.validation import (
-    export_package, load_annotations, summarize, feature_summary, ValidationPackage,
-)
+from sextante.validation import export_package, feature_summary, load_annotations, summarize
 
-pkg = export_package(store, sae, scan, features, "out/pkg-01", tokenizer=tokenizer,
-                     image_root="data", language="es", explanations=explanations)
+pkg = export_package(
+    store,
+    sae,
+    scan,
+    features,
+    "out/pkg-01",
+    tokenizer=tokenizer,
+    image_root="data",
+    language="es",
+    explanations=explanations,
+)
 # send out/pkg-01/index.html; keep key.json (feature codes, detection answers) private
 
-ann = load_annotations("out/answers-01")  # answers-*.json downloaded from the page, or CSV
-summarize(ann, pkg)        # per question: Krippendorff's alpha (bootstrap CI), Fleiss'
-                           # kappa, pairwise Cohen's kappa, % agreement; human detection
-feature_summary(ann, pkg)  # one row per feature: consensus answers, share agreeing,
-                           # human vs. LLM detection score
+ann = load_annotations("out/answers-01")  # answers-*.json from the page, or a CSV
+
+# Per question: Krippendorff's alpha with bootstrap CI, Fleiss' kappa, pairwise
+# Cohen's kappa and % agreement; plus the mean human detection score.
+summarize(ann, pkg)
+
+# One row per feature: consensus answers, share agreeing, human vs. LLM detection.
+feature_summary(ann, pkg)
 ```
 
 - Features appear under shuffled codes (`F01`, ...), so neither the feature index nor
@@ -190,6 +200,55 @@ feature_summary(ann, pkg)  # one row per feature: consensus answers, share agree
 
 See [`examples/validation_package.py`](examples/validation_package.py) (`export` and
 `evaluate` subcommands).
+
+## Interventions
+
+Steer, clamp or ablate SAE features while the model writes, then measure what changed
+in the reports:
+
+```python
+from sextante.intervene import (
+    AblateFeatures,
+    Condition,
+    SteerFeatures,
+    generate,
+    intervene,
+    run_conditions,
+)
+
+# Swap a feature for another on the image tokens of layer 12
+swap = AblateFeatures(sae, blue) + SteerFeatures(sae, red, alpha=8.0)
+with intervene(model, {"llm.12": swap}, positions="image"):
+    out = model.generate(**inputs, max_new_tokens=60)
+
+# Same thing, returning only the new text (greedy, so conditions are comparable)
+generate(model, inputs, {"llm.12": swap}, tokenizer=processor, positions="image")
+
+# Several conditions over a dataset, scored against the reference reports
+results = run_conditions(
+    model,
+    gen_batches,  # prompt-only processor outputs, meta=[{"report": ...}, ...]
+    {
+        "baseline": None,
+        "no-marker": Condition({"llm.12": AblateFeatures(sae, [5007])}, positions="image"),
+    },
+    tokenizer=processor,
+)
+results["no-marker"]["hallucination_rate"], results["no-marker"]["omission_rate"]
+```
+
+- SAE edits are error-preserving: they change the activation by the decoder
+  contribution of the edited latents only. The model keeps running on its own
+  activations, not on the SAE reconstruction.
+- `SteerFeatures` takes `alpha` in the feature's own activation units; its maximum
+  over the corpus (`scan.sample_max[:, f].max()`) is a natural scale.
+- `positions` selects the rows edited at LLM points: `all`, `image`, `text`, `prompt`
+  (prefill only) or `generated` (decode steps only).
+- Hallucination metrics compare the findings asserted in generated and reference
+  reports. `KeywordFindings` is a small rule-based extractor (English and Spanish
+  synonyms and negation cues, chest X-ray vocabulary by default). Any
+  `Callable[[str], set[str]]` can replace it: a CheXbert or RadGraph labeller, or
+  `llm_findings(claude_llm(), findings)`.
 
 ## Store format
 
