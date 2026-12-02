@@ -7,8 +7,9 @@ internals (vision encoder, multimodal projector, language model) so you can see 
 represents and why it writes what it writes. It is built for medical VLMs (MedGemma,
 LLaVA-Med) but works with any Hugging Face VLM once you describe it with a small adapter.
 
-> Status: pre-alpha. `adapters`, `activations`, `sae`, `features`, `validation` and
-> `intervene` work today; `transfer` is planned (see [docs/plan.md](docs/plan.md)).
+> Status: pre-alpha. All modules of the [plan](docs/plan.md) are in place (`adapters`,
+> `activations`, `sae`, `features`, `validation`, `intervene`, `transfer`) and tested
+> on tiny random models; full runs on MedGemma and real data come next.
 
 [`notebooks/tour.ipynb`](notebooks/tour.ipynb) runs the whole pipeline on a small VLM
 with a synthetic dataset on one GPU, and it is saved with its outputs, so you can
@@ -249,6 +250,43 @@ results["no-marker"]["hallucination_rate"], results["no-marker"]["omission_rate"
   synonyms and negation cues, chest X-ray vocabulary by default). Any
   `Callable[[str], set[str]]` can replace it: a CheXbert or RadGraph labeller, or
   `llm_findings(claude_llm(), findings)`.
+
+## Transfer
+
+Compare features across languages, architectures and modalities:
+
+```python
+from sextante.transfer import (
+    align_samples,
+    decoder_similarity,
+    linear_cka,
+    match_features,
+    mutual_matches,
+    pair_samples,
+    paired_feature_table,
+    pooled_activations,
+)
+
+# EN vs. ES: the same image with its report in each language, one SAE
+pairs = pair_samples(store.samples, key="image", group="lang", values=("en", "es"))
+table = paired_feature_table(scan, pairs)  # label: shared / en-only / es-only / rare / ""
+
+# MedGemma vs. LLaVA-Med: features matched by co-activation over the same samples
+idx_a, idx_b = align_samples(store_a.samples, store_b.samples, key="id")
+ab = match_features(scan_a, scan_b, idx_a, idx_b)
+ba = match_features(scan_b, scan_a, idx_b, idx_a)
+mutual_matches(ab, ba, min_similarity=0.5)  # [{"a": 12, "b": 803, "similarity": 0.81}, ...]
+linear_cka(
+    pooled_activations(store_a, "llm.17", rows="image", samples=idx_a),
+    pooled_activations(store_b, "llm.16", rows="image", samples=idx_b),
+)
+
+# Two SAEs on the same point (one per modality, or two seeds): decoder cosines
+decoder_similarity(sae_cxr, sae_fundus).mean_max()  # MMCS
+```
+
+Matching by activations needs no shared width or tokenizer, only shared samples:
+each feature is summarised by its per-sample maximum (`FeatureScan.sample_max`).
 
 ## Store format
 
