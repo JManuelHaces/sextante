@@ -47,7 +47,7 @@ def head(url: str) -> dict:
         return {k.lower(): v for k, v in r.headers.items()}
 
 
-def fetch_range(url: str, start: int, end: int, retries: int = 6) -> bytes:
+def fetch_range(url: str, start: int, end: int, retries: int = 40) -> bytes:
     for attempt in range(retries):
         try:
             req = urllib.request.Request(url, headers={**UA, "Range": f"bytes={start}-{end}"})
@@ -61,7 +61,7 @@ def fetch_range(url: str, start: int, end: int, retries: int = 6) -> bytes:
         except Exception as exc:  # noqa: BLE001
             if attempt == retries - 1:
                 raise
-            wait = 2**attempt
+            wait = min(60, 2**attempt)
             print(f"range {start}-{end}: {exc}; retry in {wait}s", flush=True)
             time.sleep(wait)
     raise AssertionError
@@ -132,10 +132,18 @@ def main() -> None:
     parser.add_argument("--connections", type=int, default=16)
     parser.add_argument("--chunk-mb", type=int, default=16)
     parser.add_argument("--limit-files", type=int, default=None)
+    parser.add_argument("--expect-bytes", type=int, default=None, help="known archive size")
     args = parser.parse_args()
 
     info = head(args.url)
+    if info.get("content-type", "").startswith("text/"):
+        raise SystemExit(
+            f"{args.url} answered {info.get('content-type')} instead of the archive "
+            f"(error page; the server may be blocking this machine for now)"
+        )
     size = int(info["content-length"])
+    if args.expect_bytes is not None and size != args.expect_bytes:
+        raise SystemExit(f"server announces {size} bytes, expected {args.expect_bytes}")
     args.dest.mkdir(parents=True, exist_ok=True)
     args.manifest.parent.mkdir(parents=True, exist_ok=True)
     started = datetime.now(timezone.utc).isoformat(timespec="seconds")

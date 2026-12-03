@@ -21,7 +21,7 @@ fetch() { # archive dest [extra args]
     local name=$1 dest=$2
     shift 2
     "$PY" "$SCRIPTS/fetch_archive.py" "$NLM/$name" "$OUT/$dest" \
-        --manifest "$OUT/archives/$name" --connections 32 "$@"
+        --manifest "$OUT/archives/$name" --connections "${CONNECTIONS:-6}" --chunk-mb 64 "$@"
 }
 
 check_archives() {
@@ -31,9 +31,12 @@ check_archives() {
 }
 
 pipeline_start $KEY_NAME 11
-step "download + extract reports (NLMCXR_reports.tgz)" fetch NLMCXR_reports.tgz meta
-step "download + extract PNGs (NLMCXR_png.tgz)" fetch NLMCXR_png.tgz png
-step "download + extract DICOMs (NLMCXR_dcm.tgz)" fetch NLMCXR_dcm.tgz images "${LIMIT[@]}"
+step "download + extract reports (NLMCXR_reports.tgz)" \
+    fetch NLMCXR_reports.tgz meta --expect-bytes 1112632
+step "download + extract PNGs (NLMCXR_png.tgz)" \
+    fetch NLMCXR_png.tgz png --expect-bytes 1360814128
+step "download + extract DICOMs (NLMCXR_dcm.tgz)" \
+    fetch NLMCXR_dcm.tgz images --expect-bytes 80694582486 "${LIMIT[@]}"
 step "prepare (describe DICOMs, reports jsonl)" "$PY" "$SCRIPTS/prepare_openi.py" "$OUT"
 step "dataset card + checksums" card "$OUT" openi examples/store_openi.sh \
     "Official NLM archives extracted byte for byte: images/ DICOM (NLMCXR_dcm.tgz), png/ NLM PNGs (NLMCXR_png.tgz), meta/ XML reports (NLMCXR_reports.tgz); archives/ holds each archive's URL, size, Last-Modified, MD5 and per-file MD5s from the stream."
