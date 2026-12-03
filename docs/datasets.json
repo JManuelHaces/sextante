@@ -34,7 +34,8 @@
     ],
     "cite": [
       "bustos2020padchest"
-    ]
+    ],
+    "stored": "Original 16-bit PNGs from the 52 zips (no provider checksums; verified by size, CRC-32 and the provider's unzip -l listings), CSV, README, LICENSE, image counts."
   },
   "chexpert-plus": {
     "name": "CheXpert Plus",
@@ -43,7 +44,7 @@
     "official_page": "https://aimi.stanford.edu/datasets/chexpert-plus",
     "redivis_reference": "aimi.chexpert_plus:5yyj:v1_0",
     "dataset_doi": "10.57761/fzna-pm76",
-    "version": "v1.0 (report table df_chexpert_plus_240401)",
+    "version": "v1.0 (Redivis aimi.chexpert_plus:5yyj:v1_0; report table df_chexpert_plus_240401; file indexes png_train:s6cj, png_valid:41v9)",
     "access": "Stanford AIMI membership and the Stanford University School of Medicine Dataset Research Use Terms, accepted on Redivis.",
     "terms": "Stanford University School of Medicine Dataset Research Use Terms",
     "access_granted": "2026-12-02",
@@ -53,7 +54,8 @@
     "cite": [
       "chambon2024chexpertplus",
       "stanfordaimi2026chexpertplus"
-    ]
+    ],
+    "stored": "PNG images (full resolution, 8-bit, as distributed; MD5 checked against the Redivis file index), report table, CheXpert labels, RadGraph-XL. DICOM (2.6 TB) not stored; available on Redivis (dicom_train:1934, dicom_valid:mg73)."
   },
   "openi": {
     "name": "Indiana University Chest X-ray Collection (Open-I)",

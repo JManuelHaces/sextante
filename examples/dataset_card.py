@@ -53,6 +53,13 @@ def main() -> None:
     parser.add_argument("--script", default=None, help="preparation script used")
     parser.add_argument("--commit", default=None, help="sextante commit (default: git HEAD)")
     parser.add_argument("--notes", default="")
+    parser.add_argument(
+        "--include-md5",
+        type=Path,
+        default=None,
+        help="md5sum-format list of files stored but no longer local (uploaded in batches)",
+    )
+    parser.add_argument("--include-sizes", type=Path, default=None, help="path<TAB>bytes")
     args = parser.parse_args()
 
     catalog = json.loads(args.catalog.read_text(encoding="utf-8"))
@@ -65,6 +72,20 @@ def main() -> None:
         lines.append(f"{md5_file(p)}  {rel}")
         sizes += p.stat().st_size
         kinds[p.suffix.lower() or "(none)"] += 1
+    if args.include_md5:
+        local = {p.relative_to(args.folder).as_posix() for p in files}
+        extra = [ln for ln in args.include_md5.read_text().splitlines() if ln.strip()]
+        sizes_of = dict(
+            ln.split("\t") for ln in args.include_sizes.read_text().splitlines() if ln.strip()
+        )
+        for ln in extra:
+            rel = ln.split("  ", 1)[1]
+            if rel in local:
+                raise SystemExit(f"{rel} is both local and in --include-md5")
+            lines.append(ln)
+            sizes += int(sizes_of[rel])
+            kinds[Path(rel).suffix.lower() or "(none)"] += 1
+        lines.sort(key=lambda ln: ln.split("  ", 1)[1])
     (args.folder / "checksums.md5").write_text("\n".join(lines) + "\n", encoding="utf-8")
 
     rows = {}
@@ -78,7 +99,7 @@ def main() -> None:
             "prepared_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
             "script": args.script,
             "sextante_commit": args.commit or git_commit(),
-            "n_files": len(files),
+            "n_files": len(lines),
             "total_bytes": sizes,
             "files_by_type": dict(kinds),
             "jsonl_rows": rows,
@@ -89,7 +110,7 @@ def main() -> None:
     (args.folder / "DATASET.json").write_text(
         json.dumps(card, indent=2, ensure_ascii=False), encoding="utf-8"
     )
-    print(f"{len(files)} files, {sizes / 1e9:.2f} GB -> {args.folder}/DATASET.json")
+    print(f"{len(lines)} files, {sizes / 1e9:.2f} GB -> {args.folder}/DATASET.json")
 
 
 if __name__ == "__main__":
