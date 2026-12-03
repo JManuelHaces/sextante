@@ -1,11 +1,13 @@
-"""Training loop for TopK and JumpReLU SAEs.
+"""Training loop for TopK, BatchTopK and JumpReLU SAEs, optionally Matryoshka.
 
 Losses (computed on normalised inputs ``s * x``, summed over features, averaged over rows):
 
-* TopK:     ``mse + aux_k_coef * aux_k``. The auxiliary loss (Gao et al., 2024) asks the
-  ``aux_k`` largest *dead* latents to reconstruct the remaining error, which revives them.
+* TopK / BatchTopK: ``mse + aux_k_coef * aux_k``. The auxiliary loss (Gao et al., 2024)
+  asks the ``aux_k`` largest *dead* latents to reconstruct the remaining error.
 * JumpReLU: ``mse + l0_coef * L0``, with ``L0`` made differentiable by a straight-through
   estimator and ``l0_coef`` warmed up linearly from 0.
+* Matryoshka: ``mse`` is replaced by the weighted mean of the MSE of every prefix
+  reconstruction (``SAEConfig.matryoshka``), the last prefix being the full dictionary.
 """
 
 from __future__ import annotations
@@ -43,6 +45,8 @@ class TrainConfig:
         l0_coef: JumpReLU sparsity coefficient. Depends on data; sweep it.
         sparsity_warmup_steps: Steps to ramp ``l0_coef`` from 0.
         decay_fraction: Final fraction of steps over which the LR decays linearly to 0.
+        matryoshka_weights: Weight of each prefix's MSE (default: equal). Normalised to
+            sum to 1, so the loss scale matches a plain SAE.
     """
 
     total_tokens: int = 50_000_000
@@ -60,6 +64,7 @@ class TrainConfig:
     dead_after_tokens: int = 10_000_000
     l0_coef: float = 1.0
     sparsity_warmup_steps: int = 1000
+    matryoshka_weights: tuple[float, ...] | None = None
     buffer_shards: int = 8
     device: str = "auto"
     seed: int = 0
@@ -190,6 +195,12 @@ def train_sae(
     optimizer = torch.optim.Adam(sae.parameters(), lr=train_cfg.lr, betas=train_cfg.adam_betas)
     scheduler = torch.optim.lr_scheduler.LambdaLR(optimizer, lambda s: _lr_factor(s, train_cfg))
     aux_k = train_cfg.aux_k or max(1, d_in // 2)
+    prefixes = sae_cfg.matryoshka
+    if prefixes is not None:
+        weights = torch.tensor(train_cfg.matryoshka_weights or [1.0] * len(prefixes), device=device)
+        if len(weights) != len(prefixes):
+            raise ValueError("matryoshka_weights needs one weight per prefix")
+        weights = weights / weights.sum()
     tokens_since_fired = torch.zeros(sae_cfg.d_sae, dtype=torch.long, device=device)
     history: list[dict[str, float]] = []
     t0 = time.perf_counter()
@@ -198,17 +209,24 @@ def train_sae(
         x = next(batches)
         out = sae(x)
         mse = (out.x_hat_scaled - out.x_scaled).pow(2).sum(-1).mean()
+        recon_loss = mse
+        prefix_mse: list[float] = []
+        if prefixes is not None:
+            recons = sae.prefix_reconstructions(out.latents, prefixes)
+            per = torch.stack([(r - out.x_scaled).pow(2).sum(-1).mean() for r in recons])
+            recon_loss = (weights * per).sum()
+            prefix_mse = per.detach().tolist()
         dead = tokens_since_fired >= train_cfg.dead_after_tokens
 
-        if sae_cfg.activation == "topk":
+        if sae_cfg.activation in ("topk", "batchtopk"):
             residual = (out.x_scaled - out.x_hat_scaled).detach()
             aux = aux_k_loss(sae, out.x_scaled.detach(), residual, dead, aux_k)
-            loss = mse + train_cfg.aux_k_coef * aux
+            loss = recon_loss + train_cfg.aux_k_coef * aux
             sparsity = aux
         else:
             warm = min(1.0, (step + 1) / max(1, train_cfg.sparsity_warmup_steps))
             l0_term = sae.l0_surrogate(out.pre).mean()
-            loss = mse + train_cfg.l0_coef * warm * l0_term
+            loss = recon_loss + train_cfg.l0_coef * warm * l0_term
             sparsity = l0_term
 
         optimizer.zero_grad(set_to_none=True)
@@ -240,10 +258,14 @@ def train_sae(
                     ).item(),
                     "l0": (out.latents > 0).float().sum(-1).mean().item(),
                     "dead_fraction": dead.float().mean().item(),
-                    ("aux_loss" if sae_cfg.activation == "topk" else "l0_loss"): sparsity.item(),
+                    (
+                        "l0_loss" if sae_cfg.activation == "jumprelu" else "aux_loss"
+                    ): sparsity.item(),
                     "lr": scheduler.get_last_lr()[0],
                     "elapsed_s": time.perf_counter() - t0,
                 }
+                for size, value in zip(prefixes or (), prefix_mse, strict=False):
+                    record[f"mse@{size}"] = value
             history.append(record)
             logger.info(
                 "step %d/%d  mse %.4g  ev %.3f  l0 %.1f  dead %.3f",

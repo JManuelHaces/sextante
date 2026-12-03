@@ -99,12 +99,25 @@ def test_decoder_constraint():
     torch.testing.assert_close(sae.W_dec.norm(dim=1), torch.ones(16))
 
 
-@pytest.mark.parametrize("activation", ["topk", "jumprelu"])
+@pytest.mark.parametrize("activation", ["topk", "jumprelu", "batchtopk"])
 def test_save_load_roundtrip(tmp_path, activation):
-    sae = SAE(SAEConfig(d_in=8, d_sae=16, k=3, activation=activation, metadata={"point": "llm.3"}))
+    sae = SAE(
+        SAEConfig(
+            d_in=8,
+            d_sae=16,
+            k=3,
+            activation=activation,
+            matryoshka=(4, 16) if activation == "batchtopk" else None,
+            metadata={"point": "llm.3"},
+        )
+    )
     with torch.no_grad():
         sae.b_enc.uniform_()
         sae.input_scale.fill_(2.5)
+    if activation == "batchtopk":
+        sae.train()
+        sae(torch.randn(32, 8))  # estimates the inference threshold
+        sae.eval()
     sae.save(tmp_path / "sae")
     cfg = json.loads((tmp_path / "sae" / "cfg.json").read_text())
     assert cfg["architecture"] == activation and cfg["metadata"]["point"] == "llm.3"
@@ -353,3 +366,111 @@ def test_end_to_end_extract_then_train(tmp_path, tiny_gemma3):
     assert result.sae.cfg.metadata["adapter"] == "gemma3"
     m = spliced_loss(tiny_gemma3, result.sae, "llm.1", batches[:1])
     assert m["ce_sae"] < m["ce_zero"]
+
+
+# -- BatchTopK, Matryoshka, Gemma Scope ---------------------------------------------------
+def test_batchtopk_train_and_inference():
+    torch.manual_seed(0)
+    sae = SAE(SAEConfig(d_in=D_IN, d_sae=32, k=4, activation="batchtopk"))
+    with torch.no_grad():
+        sae.b_enc.normal_()
+    x = torch.randn(50, D_IN)
+    sae.eval()
+    assert ((sae.encode(x) > 0).sum(-1) <= 4).all()  # no threshold yet: per-row TopK
+    sae.train()
+    latents = sae(x).latents
+    active = (latents > 0).sum(-1)
+    assert active.sum() == 4 * 50 and active.min() != active.max()  # k * batch, uneven
+    low = latents[latents > 0].min()
+    assert sae.batch_threshold.item() == pytest.approx(low.item())
+    sae(x)
+    assert sae.batch_threshold.item() == pytest.approx(low.item())  # EMA of a constant
+    sae.eval()
+    pre = sae.pre_activations(x)[0]
+    torch.testing.assert_close(sae.encode(x), pre * (pre > low))
+    assert torch.equal(sae.threshold, low.expand(32))
+
+
+def test_matryoshka_config_and_prefixes():
+    with pytest.raises(ValueError, match="matryoshka"):
+        SAEConfig(d_in=4, d_sae=16, k=4, matryoshka=(8, 12))
+    with pytest.raises(ValueError, match="matryoshka"):
+        SAEConfig(d_in=4, d_sae=16, k=4, matryoshka=(8, 8, 16))
+    with pytest.raises(ValueError):
+        SAEConfig(d_in=4, d_sae=16, k=4, matryoshka=(0, 16))
+    cfg = SAEConfig(d_in=D_IN, d_sae=16, k=4, matryoshka=[4, 10, 16])
+    assert cfg.matryoshka == (4, 10, 16)
+    sae = SAE(cfg)
+    with torch.no_grad():
+        sae.input_scale.fill_(2.0)
+    x = torch.randn(7, D_IN)
+    out = sae(x)
+    recons = sae.prefix_reconstructions(out.latents, cfg.matryoshka)
+    torch.testing.assert_close(recons[-1], out.x_hat_scaled)
+    torch.testing.assert_close(sae.decode_prefix(out.latents, 10), recons[1] / 2.0)
+    expected = (out.latents[:, :4] @ sae.W_dec[:4] + sae.b_dec) / 2.0
+    torch.testing.assert_close(sae.decode_prefix(out.latents, 4), expected)
+    assert "matryoshka" in repr(sae)
+
+
+def test_matryoshka_training_makes_prefixes_reconstruct(tmp_path):
+    store = make_store(tmp_path / "s", synthetic(20_000))
+    common = {"d_in": D_IN, "d_sae": 64, "k": 4, "activation": "batchtopk"}
+    train = TrainConfig(total_tokens=256 * 600, dead_after_tokens=256 * 50, **FAST)
+    plain = train_sae(store, "llm.0", SAEConfig(**common), train).sae
+    nested = train_sae(store, "llm.0", SAEConfig(**common, matryoshka=(8, 64)), train)
+    assert "mse@8" in nested.history[-1] and "mse@64" in nested.history[-1]
+    loader = ActivationLoader(store, "llm.0", 1000)
+    m_nested = evaluate(nested.sae, loader)
+    m_plain = evaluate(plain, loader)
+    assert m_nested["explained_variance"] > 0.7, m_nested
+    assert m_nested["explained_variance"] > m_plain["explained_variance"] - 0.1  # small cost
+    # the first 8 latents of a Matryoshka SAE reconstruct on their own; a plain SAE's don't
+    x = store.load("llm.0").acts
+    var = (x - x.mean(0)).pow(2).sum()
+    with torch.no_grad():
+        ev_plain_8 = 1 - (plain.decode_prefix(plain.encode(x), 8) - x).pow(2).sum() / var
+    assert m_nested["explained_variance@8"] > ev_plain_8 + 0.1, (m_nested, ev_plain_8)
+    assert m_nested["explained_variance@64"] == pytest.approx(m_nested["explained_variance"])
+    with pytest.raises(ValueError, match="weight"):
+        train_sae(
+            store,
+            "llm.0",
+            SAEConfig(**common, matryoshka=(8, 64)),
+            TrainConfig(total_tokens=256, matryoshka_weights=(1.0,), **FAST),
+        )
+
+
+def test_from_gemma_scope(tmp_path):
+    from safetensors.torch import save_file
+
+    torch.manual_seed(0)
+    d_in, width = 12, 20
+    params = {
+        "w_enc": torch.randn(d_in, width),
+        "w_dec": torch.randn(width, d_in),
+        "b_enc": torch.randn(width),
+        "b_dec": torch.randn(d_in),
+        "threshold": torch.rand(width),
+    }
+    folder = tmp_path / "layer_17_width_16k_l0_medium"
+    folder.mkdir()
+    save_file(params, str(folder / "params.safetensors"))
+    cfg = {
+        "hf_hook_point_in": "model.layers.17.output",
+        "width": width,
+        "architecture": "jump_relu",
+        "l0": 60,
+        "model_name": "google/gemma-3-4b-it",
+    }
+    (folder / "config.json").write_text(json.dumps(cfg))
+    sae = SAE.from_gemma_scope(folder)
+    assert sae.cfg.metadata["point"] == "llm.17" and sae.cfg.activation == "jumprelu"
+    x = torch.randn(9, d_in)
+    pre = x @ params["w_enc"] + params["b_enc"]  # Gemma Scope's encoder: no b_dec subtraction
+    expected = pre * (pre > params["threshold"])
+    torch.testing.assert_close(sae.encode(x), expected, atol=1e-5, rtol=1e-5)
+    torch.testing.assert_close(sae.decode(expected), expected @ params["w_dec"] + params["b_dec"])
+    (folder / "config.json").write_text(json.dumps({**cfg, "architecture": "topk"}))
+    with pytest.raises(ValueError, match="architecture"):
+        SAE.from_gemma_scope(folder)

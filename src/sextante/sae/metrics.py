@@ -25,18 +25,23 @@ def evaluate(
 
     Returns mean squared error (raw units), explained variance, cosine similarity
     between ``x`` and ``x_hat``, mean L0, and the fraction of latents that never fired.
+    Matryoshka SAEs also get ``explained_variance@<m>`` for each prefix size ``m``.
     """
     device = sae.W_enc.device
     sse = total_sq = cos_sum = l0_sum = 0.0
     n = 0
     sum_x = sum_x2 = None
     fired = torch.zeros(sae.d_sae, dtype=torch.bool, device=device)
+    prefixes = sae.cfg.matryoshka or ()
+    prefix_sse = [0.0] * len(prefixes)
     for i, x in enumerate(batches):
         if max_batches is not None and i >= max_batches:
             break
         x = x.to(device, torch.float32)
         out = sae(x)
         sse += (out.x_hat - x).pow(2).sum().item()
+        for j, recon in enumerate(sae.prefix_reconstructions(out.latents, prefixes)):
+            prefix_sse[j] += (recon / sae.input_scale - x).pow(2).sum().item()
         cos_sum += F.cosine_similarity(out.x_hat, x, dim=-1).sum().item()
         l0_sum += (out.latents > 0).sum().item()
         fired |= (out.latents > 0).any(0)
@@ -46,7 +51,12 @@ def evaluate(
     if n == 0:
         raise ValueError("No batches to evaluate")
     total_sq = (sum_x2 - sum_x.pow(2) / n).sum().item()  # n * total variance
+    prefix_ev = {
+        f"explained_variance@{m}": 1 - e / max(total_sq, 1e-12)
+        for m, e in zip(prefixes, prefix_sse, strict=True)
+    }
     return {
+        **prefix_ev,
         "mse": sse / (n * sae.d_in),
         "explained_variance": 1 - sse / max(total_sq, 1e-12),
         "cosine": cos_sum / n,

@@ -9,6 +9,10 @@ Usage::
     uv run python examples/train_sae.py out/medgemma-cxr llm.17 out/sae-llm17-jr \
         --activation jumprelu --l0-coef 1.0 --lr 7e-5
 
+    # Matryoshka BatchTopK with nested prefixes of 1k, 4k and 16k latents
+    uv run python examples/train_sae.py out/medgemma-cxr llm.17 out/sae-llm17-mat \
+        --activation batchtopk --k 64 --matryoshka 1024 4096 16384
+
 Prints reconstruction metrics on a held-out slice of the store at the end.
 """
 
@@ -27,8 +31,9 @@ def main() -> None:
     parser.add_argument("point")
     parser.add_argument("out")
     parser.add_argument("--d-sae", type=int, default=16384)
-    parser.add_argument("--activation", choices=["topk", "jumprelu"], default="topk")
+    parser.add_argument("--activation", choices=["topk", "batchtopk", "jumprelu"], default="topk")
     parser.add_argument("--k", type=int, default=64)
+    parser.add_argument("--matryoshka", type=int, nargs="+", default=None, help="prefix sizes")
     parser.add_argument("--l0-coef", type=float, default=1.0)
     parser.add_argument("--tokens", type=lambda s: int(s.replace("_", "")), default=50_000_000)
     parser.add_argument("--batch-size", type=int, default=4096)
@@ -43,7 +48,13 @@ def main() -> None:
     result = train_sae(
         store,
         args.point,
-        SAEConfig(d_in=store.d(args.point), d_sae=args.d_sae, activation=args.activation, k=args.k),
+        SAEConfig(
+            d_in=store.d(args.point),
+            d_sae=args.d_sae,
+            activation=args.activation,
+            k=args.k,
+            matryoshka=tuple(args.matryoshka) if args.matryoshka else None,
+        ),
         TrainConfig(
             total_tokens=args.tokens,
             batch_size=args.batch_size,

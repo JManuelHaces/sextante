@@ -84,8 +84,9 @@ including LLaVA-Med conversions).
 
 ## Sparse autoencoders
 
-TopK (Gao et al., 2024) and JumpReLU (Rajamanoharan et al., 2024, as in GemmaScope),
-trained straight from a store:
+TopK (Gao et al., 2024), BatchTopK (Bussmann et al., 2024) and JumpReLU (Rajamanoharan
+et al., 2024, as in GemmaScope), each optionally trained with the Matryoshka objective
+(Bussmann et al., 2025), straight from a store:
 
 ```python
 from sextante.sae import SAEConfig, TrainConfig, train_sae, evaluate, spliced_loss
@@ -104,6 +105,12 @@ latents = sae.encode(acts)  # [n, 16384], at most 64 non-zero per row
 spliced_loss(model, sae, "llm.12", batches)  # ce_clean, ce_sae, ce_zero, loss_recovered
 ```
 
+- Matryoshka: `SAEConfig(..., activation="batchtopk", matryoshka=(1024, 4096, 16384))`
+  makes every prefix of the dictionary reconstruct on its own, so early latents carry
+  general concepts. `evaluate` then also reports `explained_variance@<prefix>`.
+- `SAE.from_gemma_scope(folder)` loads a Gemma Scope 2 SAE (e.g.
+  `google/gemma-scope-2-4b-it`, `resid_post/layer_17_width_16k_l0_medium`), which reads
+  `llm.17` of Gemma 3 4B and can be applied to MedGemma 4B.
 - Inputs are normalised to mean norm `sqrt(d_in)`; the scale is stored in the SAE, so
   `encode` and `reconstruct` take raw activations.
 - TopK uses the auxiliary loss to revive dead latents (no ReLU on the dead
