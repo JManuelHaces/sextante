@@ -10,8 +10,14 @@
     "terms": "PadChest Data Research Use Conditions",
     "terms_url": "http://bimcv.cipf.es/bimcv-projects/padchest/padchest-dataset-research-use-agreement/",
     "access_granted": "2026-12-02",
-    "language": ["en", "es"],
-    "cite": ["decastro2025padchestgr", "bustos2020padchest"]
+    "language": [
+      "en",
+      "es"
+    ],
+    "cite": [
+      "decastro2025padchestgr",
+      "bustos2020padchest"
+    ]
   },
   "padchest": {
     "name": "PadChest",
@@ -23,8 +29,12 @@
     "terms": "PadChest Data Research Use Conditions",
     "terms_url": "http://bimcv.cipf.es/bimcv-projects/padchest/padchest-dataset-research-use-agreement/",
     "access_granted": "2026-12-02",
-    "language": ["es"],
-    "cite": ["bustos2020padchest"]
+    "language": [
+      "es"
+    ],
+    "cite": [
+      "bustos2020padchest"
+    ]
   },
   "chexpert-plus": {
     "name": "CheXpert Plus",
@@ -37,19 +47,49 @@
     "access": "Stanford AIMI membership and the Stanford University School of Medicine Dataset Research Use Terms, accepted on Redivis.",
     "terms": "Stanford University School of Medicine Dataset Research Use Terms",
     "access_granted": "2026-12-02",
-    "language": ["en"],
-    "cite": ["chambon2024chexpertplus", "stanfordaimi2026chexpertplus"]
+    "language": [
+      "en"
+    ],
+    "cite": [
+      "chambon2024chexpertplus",
+      "stanfordaimi2026chexpertplus"
+    ]
   },
   "openi": {
     "name": "Indiana University Chest X-ray Collection (Open-I)",
-    "description": "3,955 radiology reports with 7,470 chest X-ray images; the Hugging Face copy used here has 3,851 studies with frontal and lateral views.",
+    "description": "3,955 de-identified radiology reports (XML) with 7,470 chest X-ray images (frontal and lateral) from the Indiana Network for Patient Care, distributed by the U.S. National Library of Medicine through Open-I.",
     "provider": "Indiana University / U.S. National Library of Medicine (Open-I)",
-    "official_page": "https://openi.nlm.nih.gov/",
-    "copy_used": "https://huggingface.co/datasets/ykumards/open-i",
-    "version": "Hugging Face copy, parquet shards train-0000{0..4}-of-00005",
-    "access": "Public.",
-    "terms": "CC BY-ND 4.0 (as declared by the Hugging Face copy)",
-    "language": ["en"],
-    "cite": ["demnerfushman2016preparing"]
+    "official_page": "https://openi.nlm.nih.gov/faq",
+    "downloads": {
+      "NLMCXR_dcm.tgz": {
+        "url": "https://openi.nlm.nih.gov/imgs/collections/NLMCXR_dcm.tgz",
+        "bytes": 80694582486,
+        "last_modified": "Tue, 06 Sep 2016 18:40:10 GMT",
+        "content": "full-resolution DICOM (CR, 15-bit, MONOCHROME1)"
+      },
+      "NLMCXR_png.tgz": {
+        "url": "https://openi.nlm.nih.gov/imgs/collections/NLMCXR_png.tgz",
+        "bytes": 1360814128,
+        "last_modified": "Tue, 06 Sep 2016 16:41:19 GMT",
+        "content": "PNG reduced to 512 px, 8-bit (the version most papers use)"
+      },
+      "NLMCXR_reports.tgz": {
+        "url": "https://openi.nlm.nih.gov/imgs/collections/NLMCXR_reports.tgz",
+        "bytes": 1112632,
+        "last_modified": "Tue, 06 Jun 2017 13:24:26 GMT",
+        "content": "XML reports (comparison, indication, findings, impression, MeSH)"
+      }
+    },
+    "version": "NLM archives as dated above (Last-Modified)",
+    "access": "Public download.",
+    "terms": "CC BY-NC-ND 4.0 (licenseURL in every report XML)",
+    "terms_url": "http://creativecommons.org/licenses/by-nc-nd/4.0/",
+    "language": [
+      "en"
+    ],
+    "note": "The Hugging Face copy ykumards/open-i (JPEG, declared CC BY-ND 4.0) was used only in a first pipeline test and is not the stored source.",
+    "cite": [
+      "demnerfushman2016preparing"
+    ]
   }
 }

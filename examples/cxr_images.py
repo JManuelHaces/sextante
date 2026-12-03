@@ -60,6 +60,46 @@ def describe(data: bytes) -> dict[str, Any]:
     }
 
 
+def _first(value: Any) -> Any:
+    """DICOM multi-values -> first value; numbers as float, the rest as str."""
+    if value is None:
+        return None
+    if hasattr(value, "__len__") and not isinstance(value, (str, bytes)):
+        value = value[0] if len(value) else None
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return None if value is None else str(value)
+
+
+def describe_dicom(data: bytes) -> dict[str, Any]:
+    """Provenance of an original DICOM (file bytes untouched): size, bit depth, stored
+    value range, photometric interpretation (MONOCHROME1 = inverted), rescale/window
+    tags and acquisition details useful as artifact variables."""
+    import pydicom
+
+    ds = pydicom.dcmread(io.BytesIO(data))
+    arr = ds.pixel_array
+    return {
+        "source_md5": md5_bytes(data),
+        "source_size": [int(ds.Columns), int(ds.Rows)],
+        "source_bits": int(ds.BitsStored),
+        "source_min": int(arr.min()),
+        "source_max": int(arr.max()),
+        "photometric": str(ds.get("PhotometricInterpretation", "")),
+        "rescale_slope": _first(ds.get("RescaleSlope")),
+        "rescale_intercept": _first(ds.get("RescaleIntercept")),
+        "window_center": _first(ds.get("WindowCenter")),
+        "window_width": _first(ds.get("WindowWidth")),
+        "modality": str(ds.get("Modality", "")),
+        "view_position": str(ds.get("ViewPosition", "")),
+        "body_part": str(ds.get("BodyPartExamined", "")),
+        "manufacturer": str(ds.get("Manufacturer", "")),
+        "series_description": str(ds.get("SeriesDescription", "")),
+        "pixel_spacing": _first(ds.get("PixelSpacing") or ds.get("ImagerPixelSpacing")),
+    }
+
+
 def make_working_copy(data: bytes, dst: Path, *, size: int = 1024) -> dict[str, Any]:
     """Write the working copy of an image given as encoded bytes; return provenance."""
     with Image.open(io.BytesIO(data)) as im:
@@ -96,16 +136,21 @@ def load_for_model(
 ) -> Image.Image:
     """Stored image -> 8-bit RGB for a VLM processor.
 
-    16-bit images are scaled linearly from ``window = (low, high)`` to [0, 255] (a
-    processor's own ``convert("RGB")`` would clip them to white). Pass the source's
+    DICOM (``.dcm``) and 16-bit images are scaled linearly from ``window = (low, high)``
+    to [0, 255] (a processor's own ``convert("RGB")`` would clip them to white). Pass the source's
     ``(source_min, source_max)`` from the provenance so an original and its working copy
     are mapped identically; without it the image's own min and max are used.
     ``invert`` flips MONOCHROME1 images so bone is bright. 8-bit images are passed
     through unchanged.
     """
-    with Image.open(path) as im:
-        im.load()
-        arr, bits = _as_array(im)
+    if str(path).lower().endswith(".dcm"):
+        import pydicom
+
+        arr, bits = pydicom.dcmread(path).pixel_array, 16
+    else:
+        with Image.open(path) as im:
+            im.load()
+            arr, bits = _as_array(im)
     if bits == 16:
         a = arr.astype(np.float32)
         lo, hi = window if window is not None else (float(a.min()), float(a.max()))

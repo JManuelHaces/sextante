@@ -34,6 +34,7 @@ dev = [
 ]
 data = [
     "pyarrow>=15",
+    "pydicom>=3",
 ]
 notebook = [
     "jupyterlab>=4",

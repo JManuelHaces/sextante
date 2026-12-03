@@ -26,6 +26,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
 from cxr_images import describe  # noqa: E402
+from progress import Progress  # noqa: E402
 
 HOSPITAL = "san-juan-alicante"
 
@@ -78,11 +79,11 @@ def main() -> None:
         if s["ImageID"] in pngs
     ]
     provenance = {}
+    bar = Progress(len(jobs), "images")
     with ProcessPoolExecutor(args.workers) as pool:
-        for i, (image_id, prov) in enumerate(pool.map(place, jobs, chunksize=8), 1):
+        for image_id, prov in pool.map(place, jobs, chunksize=8):
             provenance[image_id] = prov
-            if i % 500 == 0:
-                print(f"{i}/{len(jobs)} images")
+            bar.update()
 
     rows, pairs = [], []
     for s in studies:
