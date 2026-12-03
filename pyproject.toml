@@ -32,6 +32,9 @@ dev = [
     "pytest>=8",
     "ruff>=0.6",
 ]
+data = [
+    "pyarrow>=15",
+]
 notebook = [
     "jupyterlab>=4",
     "ipykernel>=6",
