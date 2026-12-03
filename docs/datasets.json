@@ -1,0 +1,55 @@
+{
+  "_about": "Datasets used in the thesis: provenance, versions, access terms and citations. Public information only: private download links from access grants are not recorded here. Each dataset folder in the data bucket carries a DATASET.json built from its entry (plus download date, counts and checksums).",
+  "padchest-gr": {
+    "name": "PadChest-GR",
+    "description": "4,555 chest X-ray studies with report sentences in English and Spanish, each finding grounded with bounding boxes.",
+    "provider": "BIMCV (Hospital Universitario de San Juan, Alicante) and Microsoft Research",
+    "official_page": "https://bimcv.cipf.es/bimcv-projects/padchest-gr/",
+    "version": "grounded_reports_20240819.json; master_table.csv",
+    "access": "Request form on the official page; download link sent by email (not to be redistributed).",
+    "terms": "PadChest Data Research Use Conditions",
+    "terms_url": "http://bimcv.cipf.es/bimcv-projects/padchest/padchest-dataset-research-use-agreement/",
+    "access_granted": "2026-12-02",
+    "language": ["en", "es"],
+    "cite": ["decastro2025padchestgr", "bustos2020padchest"]
+  },
+  "padchest": {
+    "name": "PadChest",
+    "description": "160,861 chest X-ray images from 67,000 patients (Hospital Universitario de San Juan, Alicante, 2009-2017) with 174 finding labels, 19 diagnoses and 104 locations; report text is distributed only in preprocessed (stemmed) Spanish.",
+    "provider": "BIMCV",
+    "official_page": "https://bimcv.cipf.es/bimcv-projects/padchest/",
+    "version": "PADCHEST_chest_x_ray_images_labels_160K_01.02.19.csv.gz; image archives 0-51",
+    "access": "Request form on the official page; download link sent by email (not to be redistributed).",
+    "terms": "PadChest Data Research Use Conditions",
+    "terms_url": "http://bimcv.cipf.es/bimcv-projects/padchest/padchest-dataset-research-use-agreement/",
+    "access_granted": "2026-12-02",
+    "language": ["es"],
+    "cite": ["bustos2020padchest"]
+  },
+  "chexpert-plus": {
+    "name": "CheXpert Plus",
+    "description": "223,462 chest X-ray / radiology report pairs from 187,711 studies and 64,725 patients (Stanford), with demographics and CheXpert labels.",
+    "provider": "Stanford AIMI, hosted on Redivis",
+    "official_page": "https://aimi.stanford.edu/datasets/chexpert-plus",
+    "redivis_reference": "aimi.chexpert_plus:5yyj:v1_0",
+    "dataset_doi": "10.57761/fzna-pm76",
+    "version": "v1.0 (report table df_chexpert_plus_240401)",
+    "access": "Stanford AIMI membership and the Stanford University School of Medicine Dataset Research Use Terms, accepted on Redivis.",
+    "terms": "Stanford University School of Medicine Dataset Research Use Terms",
+    "access_granted": "2026-12-02",
+    "language": ["en"],
+    "cite": ["chambon2024chexpertplus", "stanfordaimi2026chexpertplus"]
+  },
+  "openi": {
+    "name": "Indiana University Chest X-ray Collection (Open-I)",
+    "description": "3,955 radiology reports with 7,470 chest X-ray images; the Hugging Face copy used here has 3,851 studies with frontal and lateral views.",
+    "provider": "Indiana University / U.S. National Library of Medicine (Open-I)",
+    "official_page": "https://openi.nlm.nih.gov/",
+    "copy_used": "https://huggingface.co/datasets/ykumards/open-i",
+    "version": "Hugging Face copy, parquet shards train-0000{0..4}-of-00005",
+    "access": "Public.",
+    "terms": "CC BY-ND 4.0 (as declared by the Hugging Face copy)",
+    "language": ["en"],
+    "cite": ["demnerfushman2016preparing"]
+  }
+}
