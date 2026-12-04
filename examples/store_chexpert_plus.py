@@ -82,6 +82,8 @@ def b64_to_hex(b64: str) -> str:
 def fetch(file_id: str, md5_b64: str, dest: Path, token: str, retries: int = 8) -> str:
     """Download one Redivis raw file, check it against the provider MD5, write it."""
     want = b64_to_hex(md5_b64)
+    if dest.is_file() and md5_file(dest) == want:  # resumed batch: keep, do not re-download
+        return want
     for attempt in range(retries):
         try:
             req = urllib.request.Request(
@@ -96,8 +98,8 @@ def fetch(file_id: str, md5_b64: str, dest: Path, token: str, retries: int = 8) 
             dest.write_bytes(data)
             return got
         except Exception as exc:  # noqa: BLE001
-            if attempt == retries - 1:
-                raise
+            if attempt == retries - 1 or getattr(exc, "code", None) == 402:
+                raise  # 402 = Redivis monthly download quota reached: retrying will not help
             wait = min(60, 2**attempt)
             log(f"{dest.name}: {type(exc).__name__}: {exc}; retry in {wait}s")
             time.sleep(wait)
