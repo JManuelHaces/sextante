@@ -5,7 +5,9 @@ size equal to the server's listing, CRC-32 of every member on extraction (``7z``
 extracted names and sizes equal to the provider's ``N.zip.unzip-l.txt``. Then, as for
 every dataset: per-file MD5 on disk, upload, ``rclone cryptcheck``, a random sample
 downloaded back and compared, local copy deleted. The next zip downloads while the
-current one is processed; finished zips are never redone (rerun to resume). Layout in
+current one is processed; finished zips are never redone: each zip's manifests go to the
+bucket as soon as it is verified and are restored from there on start, so the run resumes
+even on a new machine. Layout in
 ``b2crypt:datasets/padchest``::
 
     images/<ImageDir>/<ImageID>.png       originals (16-bit PNG), as in zip <ImageDir>
@@ -121,6 +123,9 @@ def store() -> None:
     meta.mkdir(parents=True, exist_ok=True)
     scripts = Path(__file__).resolve().parent
     t_start = time.time()
+
+    # 0. Resume from the bucket: manifests of zips already stored (survives losing the pod).
+    subprocess.run(["rclone", "copy", f"{args.remote}/manifests", str(manifests)], check=False)
 
     # 1. Metadata files and zip listings.
     status("[1] metadata")
@@ -238,6 +243,7 @@ def store() -> None:
         log(f"{label}: {len(sample)}/{len(sample)} random files downloaded, decrypted, identical")
         shutil.rmtree(dest)
         (manifests / f"{tag}.done").write_text(datetime.now().isoformat())
+        run(["rclone", "copy", str(manifests), f"{args.remote}/manifests", "--include", f"{tag}.*"])
         log(f"---- {label}: OK in {fmt_seconds(time.time() - t0)} (local copy deleted)")
 
     # 3. JSONL, card, metadata upload, final checks.

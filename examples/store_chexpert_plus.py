@@ -189,6 +189,10 @@ def store() -> None:
     meta.mkdir(parents=True, exist_ok=True)
     t_start = time.time()
 
+    # Resume from the bucket (survives losing the machine): finished batches and tables.
+    for sub, local in (("manifests", manifests), ("meta", meta)):
+        subprocess.run(["rclone", "copy", f"{args.remote}/{sub}", str(local)], check=False)
+
     import pandas as pd
     import redivis
 
@@ -276,6 +280,9 @@ def store() -> None:
         log(f"{label}: {len(sample)}/{len(sample)} random files downloaded, decrypted, identical")
         shutil.rmtree(out / "images")
         (manifests / f"{name}.done").write_text(datetime.now().isoformat())
+        run(
+            ["rclone", "copy", str(manifests), f"{args.remote}/manifests", "--include", f"{name}.*"]
+        )
         log(f"---- {label}: OK in {fmt_seconds(time.time() - t0)} (local images deleted)")
 
     # 3. Card, checksums, metadata upload and final checks.
