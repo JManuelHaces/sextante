@@ -4,6 +4,11 @@ Input: a JSONL file, one sample per line::
 
     {"id": "cxr-0001", "image": "images/cxr-0001.png", "report": "...", "lang": "es"}
 
+Images are read with ``cxr_images.load_for_model``: DICOM and 16-bit originals are
+scaled from ``(source_min, source_max)`` when the row has them, and ``"invert": true``
+(MONOCHROME1) is flipped, so the processor never clips a 16-bit image to white.
+Activations are stored in bfloat16 (Gemma residual norms overflow float16).
+
 Each sample is fed as a chat turn (image + instruction) followed by the reference report
 as the assistant answer (teacher forcing), so the stored activations cover the image
 tokens and every token of the report.
@@ -21,14 +26,18 @@ from __future__ import annotations
 
 import argparse
 import json
+import sys
 from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import torch
-from PIL import Image
 from transformers import AutoModelForImageTextToText, AutoProcessor
 
 import sextante
+
+sys.path.insert(0, str(Path(__file__).parent))
+from cxr_images import load_for_model  # noqa: E402
 
 DEFAULT_PROMPT = "Describe the findings in this image."
 
@@ -38,14 +47,19 @@ def read_jsonl(path: Path) -> list[dict]:
         return [json.loads(line) for line in fh if line.strip()]
 
 
+def load_image(root: Path, s: dict):
+    window = (s["source_min"], s["source_max"]) if "source_min" in s else None
+    return load_for_model(root / s["image"], window=window, invert=bool(s.get("invert")))
+
+
 def batches(
     samples: list[dict], processor, root: Path, batch_size: int, prompt: str
 ) -> Iterator[dict]:
+    pool = ThreadPoolExecutor(8)
     for start in range(0, len(samples), batch_size):
         chunk = samples[start : start + batch_size]
         conversations = []
-        for s in chunk:
-            image = Image.open(root / s["image"]).convert("RGB")
+        for s, image in zip(chunk, pool.map(lambda s: load_image(root, s), chunk), strict=True):
             conversations.append(
                 [
                     {
@@ -66,7 +80,8 @@ def batches(
             processor_kwargs={"padding": True},
         )
         inputs["meta"] = [
-            {k: v for k, v in s.items() if k != "prompt"} | {"prompt": s.get("prompt", prompt)}
+            {k: v for k, v in s.items() if k not in ("prompt", "images")}
+            | {"prompt": s.get("prompt", prompt)}
             for s in chunk
         ]
         yield dict(inputs)
@@ -84,6 +99,7 @@ def main() -> None:
     parser.add_argument("--image-root", type=Path, default=None)
     parser.add_argument("--limit", type=int, default=None)
     parser.add_argument("--overwrite", action="store_true")
+    parser.add_argument("--dtype", default="bfloat16", choices=["bfloat16", "float32"])
     args = parser.parse_args()
 
     sextante.seed_everything(0)
@@ -105,6 +121,7 @@ def main() -> None:
         args.points,
         tokens=args.tokens,
         overwrite=args.overwrite,
+        dtype=getattr(torch, args.dtype),
         info={"dataset": str(args.data), "prompt": args.prompt, "n_samples": len(samples)},
     )
     print(store)

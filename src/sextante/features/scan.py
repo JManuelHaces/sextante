@@ -4,7 +4,7 @@ Everything downstream (top examples, metadata statistics, autointerp) reads from
 :class:`FeatureScan`, so the expensive part (encoding every row) happens once.
 
 Memory: ``sample_max`` is a dense ``[n_samples, d_sae]`` float32 matrix (10k samples x
-16k latents = 640 MB). It is saved as float16.
+16k latents = 640 MB). It is saved as float16 (bfloat16 if a value exceeds float16).
 """
 
 from __future__ import annotations
@@ -95,7 +95,9 @@ class FeatureScan:
         path = Path(path)
         path.mkdir(parents=True, exist_ok=True)
         tensors = {k: getattr(self, k) for k in _TENSORS}
-        tensors["sample_max"] = tensors["sample_max"].half()
+        sm = tensors["sample_max"]  # float16 halves the size; bfloat16 if values overflow it
+        peak = float(sm.abs().max()) if sm.numel() else 0.0
+        tensors["sample_max"] = sm.half() if peak < 65_000 else sm.bfloat16()
         save_file(
             {k: v.contiguous().cpu() for k, v in tensors.items()}, str(path / "scan.safetensors")
         )

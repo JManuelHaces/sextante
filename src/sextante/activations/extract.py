@@ -197,7 +197,7 @@ def extract(
     *,
     adapter: ModelAdapter | str | None = None,
     tokens: TokenSelection = "all",
-    dtype: torch.dtype = torch.float16,
+    dtype: torch.dtype = torch.bfloat16,
     shard_rows: int = 65_536,
     overwrite: bool = False,
     stop_early: bool = True,

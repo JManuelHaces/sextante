@@ -36,7 +36,7 @@ def test_roundtrip_with_sharding(tmp_path):
 def test_dtype_cast(tmp_path):
     with ActivationWriter(tmp_path / "s") as w:
         w.add("p", rows(2))
-    assert ActivationStore(tmp_path / "s").load("p").acts.dtype == torch.float16
+    assert ActivationStore(tmp_path / "s").load("p").acts.dtype == torch.bfloat16
 
 
 def test_refuses_to_overwrite(tmp_path):

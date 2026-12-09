@@ -160,10 +160,20 @@ def main() -> None:
         samples = read_jsonl(args.data)
         root = args.image_root or args.data.parent
         for name, sae in saes.items():
-            data = batches(samples, processor, root, 4, DEFAULT_PROMPT)
-            results[name]["spliced"] = spliced_loss(
-                model, sae, args.point, data, max_batches=args.splice_batches
-            )
+            for positions in ("all", "image", "text"):
+                data = batches(samples, processor, root, 4, DEFAULT_PROMPT)
+                key = "spliced" if positions == "all" else f"spliced_{positions}"
+                try:
+                    results[name][key] = spliced_loss(
+                        model,
+                        sae,
+                        args.point,
+                        data,
+                        positions=positions,
+                        max_batches=args.splice_batches,
+                    )
+                except ValueError as exc:  # e.g. the model has no image token id
+                    print(f"{name}: no {key} ({exc})")
 
     (args.out / "results.json").write_text(json.dumps(results, indent=2))
     header = f"{'SAE':<44}{'EV':>7}{'EV img':>8}{'EV txt':>8}{'L0':>7}{'dead':>7}{'CE rec':>8}"

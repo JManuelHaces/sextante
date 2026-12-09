@@ -1,11 +1,20 @@
 #!/usr/bin/env bash
-# Run 1 of the SAE architecture comparison: MedGemma 4B on IU X-Ray (Open-I).
+# Run 1 of the SAE architecture comparison: MedGemma 4B on IU X-Ray (Open-I), on a GPU box.
 #
-#   export HF_TOKEN=...            # account with access to google/medgemma-4b-it
-#   bash examples/run_openi_medgemma.sh [workdir]
+#   export HF_TOKEN=...      # account with access to google/medgemma-4b-it
+#   bash examples/run_openi_medgemma.sh [workdir]          # TEST=1: 48 studies, tiny budgets
 #
-# Disk: ~2 GB data, ~8 GB model, ~30 GB activations (4 layers, bf16), ~1 GB SAEs.
-# Every step skips work that is already on disk, so the script can be re-run.
+# 1. data      Open-I JSONL + the DICOM originals they use, from the encrypted bucket
+# 2. extract   MedGemma activations (bf16) at llm.9/17/22/29 for train and eval
+# 3. calibrate JumpReLU sparsity coefficients for the target L0 values
+# 4. train     TopK, BatchTopK, Matryoshka at each target L0 and JumpReLU at the
+#              calibrated coefficients, all 16k wide on COMPARE_LAYER, same tokens;
+#              evaluated with the Gemma Scope 2 SAEs of that layer (EV, L0, dead,
+#              CE loss recovered, on image and text rows)
+# 5. analyze   sparse probing and absorption for every SAE (examples/analyze_saes.py)
+# 6. save      results (not the activations) to b2crypt:runs/<run name>
+#
+# Every step skips work already on disk, so a failed run can be re-run.
 set -euo pipefail
 
 WORK=${1:-runs/openi}
@@ -13,40 +22,105 @@ LAYERS=${LAYERS:-"llm.9 llm.17 llm.22 llm.29"}
 COMPARE_LAYER=${COMPARE_LAYER:-llm.17}
 TOKENS=${TOKENS:-10_000_000}
 D_SAE=${D_SAE:-16384}
-K=${K:-64}
-PY=${PY:-"uv run --group data python"}
-
-: "${HF_TOKEN:?set HF_TOKEN to a token with access to google/medgemma-4b-it}"
-mkdir -p "$WORK"
-
-echo "== 1/4 data"
-if [ ! -f "$WORK/data/openi_eval.jsonl" ]; then
-  $PY examples/prepare_openi.py "$WORK/data"
+L0S=${L0S:-"32 64 128"}
+PY=${PY:-"python"}
+REMOTE=${REMOTE:-b2crypt:datasets/openi}
+RUN_NAME=${RUN_NAME:-run1-openi-medgemma}
+LIMIT=()
+CALIB_TOKENS=3_000_000
+if [[ ${TEST:-0} == 1 ]]; then
+  LIMIT=(--limit 48)
+  TOKENS=300_000
+  CALIB_TOKENS=200_000
+  L0S="64"
+  RUN_NAME="test-$RUN_NAME"
 fi
+: "${HF_TOKEN:?set HF_TOKEN to a token with access to google/medgemma-4b-it}"
+mkdir -p "$WORK/data"
+t0=$SECONDS
+step() { echo; echo "== $(date '+%H:%M:%S') [$(((SECONDS - t0) / 60)) min] $*"; }
 
-echo "== 2/4 activations ($LAYERS)"
+step "1/6 data from $REMOTE"
+rclone copy "$REMOTE" "$WORK/data" --include "openi_{train,eval}.jsonl" --include DATASET.json
+$PY - "$WORK/data" "${LIMIT[@]}" <<'EOF'
+import json, sys
+from pathlib import Path
+root = Path(sys.argv[1]); limit = int(sys.argv[3]) if len(sys.argv) > 3 else None
+files = []
+for split in ("train", "eval"):
+    rows = [json.loads(l) for l in open(root / f"openi_{split}.jsonl")][:limit]
+    if limit:
+        (root / f"openi_{split}.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+    files += [r["image"] for r in rows]
+(root / "files.txt").write_text("\n".join(sorted(set(files))) + "\n")
+print(f"{len(set(files))} DICOMs to fetch")
+EOF
+rclone copy "$REMOTE" "$WORK/data" --files-from "$WORK/data/files.txt" --transfers 32 \
+  --checkers 32 --stats 60s --stats-one-line
+# the bucket copy is verified (cryptcheck) at upload; check sizes against the manifest
+n=$(wc -l <"$WORK/data/files.txt"); have=$(cd "$WORK/data" && xargs -a files.txt ls 2>/dev/null | wc -l)
+[[ $have == "$n" ]] || { echo "missing DICOMs: $have of $n"; exit 1; }
+
+step "2/6 activations ($LAYERS)"
 for split in train eval; do
-  if [ ! -f "$WORK/acts-$split/manifest.json" ] || ! grep -q '"complete": true' "$WORK/acts-$split/manifest.json"; then
+  if ! grep -qs '"complete": true' "$WORK/acts-$split/manifest.json"; then
     $PY examples/extract_medgemma.py "$WORK/data/openi_$split.jsonl" "$WORK/acts-$split" \
-      --points $LAYERS --batch-size 8 --overwrite
+      --points $LAYERS --batch-size 8 --overwrite "${LIMIT[@]}"
   fi
 done
+$PY - "$WORK" <<'EOF'
+import sys, torch, sextante
+for split in ("train", "eval"):
+    s = sextante.ActivationStore(f"{sys.argv[1]}/acts-{split}")
+    for p in s.points:
+        n = bad = 0
+        for sh in s.iter_shards(p):
+            n += len(sh)
+            bad += (~torch.isfinite(sh.acts.float())).any(1).sum().item()
+        print(f"{split} {p}: {n} rows, non-finite rows {bad}")
+        assert bad == 0, "non-finite activations"
+EOF
 
-echo "== 3/4 Gemma Scope 2 SAEs for $COMPARE_LAYER"
 LAYER_NUM=${COMPARE_LAYER#llm.}
 GS_DIR="$WORK/gemma-scope-2"
 $PY - <<EOF
 from huggingface_hub import snapshot_download
-snapshot_download(
-    "google/gemma-scope-2-4b-it",
-    local_dir="$GS_DIR",
-    allow_patterns=[f"resid_post/layer_${LAYER_NUM}_width_16k_l0_*/config.json",
-                    f"resid_post/layer_${LAYER_NUM}_width_16k_l0_*/params.safetensors"],
-)
+snapshot_download("google/gemma-scope-2-4b-it", local_dir="$GS_DIR", allow_patterns=[
+    "resid_post/layer_${LAYER_NUM}_width_16k_l0_*/config.json",
+    "resid_post/layer_${LAYER_NUM}_width_16k_l0_*/params.safetensors"])
 EOF
+GS=("$GS_DIR"/resid_post/layer_"$LAYER_NUM"_width_16k_l0_*)
+CMP="$WORK/compare-$COMPARE_LAYER"
+COMMON=(--eval-store "$WORK/acts-eval" --d-sae "$D_SAE" --tokens "$TOKENS"
+  --model google/medgemma-4b-it --data "$WORK/data/openi_eval.jsonl")
 
-echo "== 4/4 compare SAE architectures on $COMPARE_LAYER"
-$PY examples/compare_saes.py "$WORK/acts-train" "$COMPARE_LAYER" "$WORK/compare-$COMPARE_LAYER" \
-  --eval-store "$WORK/acts-eval" --d-sae "$D_SAE" --k "$K" --tokens "$TOKENS" \
-  --gemma-scope "$GS_DIR"/resid_post/layer_"$LAYER_NUM"_width_16k_l0_* \
-  --model google/medgemma-4b-it --data "$WORK/data/openi_eval.jsonl"
+step "3/6 JumpReLU calibration for L0 $L0S"
+if [[ ! -f "$CMP/calib/calibration.json" ]]; then
+  $PY examples/calibrate_jumprelu.py "$WORK/acts-train" "$COMPARE_LAYER" "$CMP/calib" \
+    --targets $L0S --d-sae "$D_SAE" --tokens "$CALIB_TOKENS"
+fi
+COEFS=$($PY -c "import json; print(' '.join(f'{c:.4g}' for c in json.load(open('$CMP/calib/calibration.json'))['coefs']))")
+echo "JumpReLU coefficients: $COEFS"
+
+step "4/6 train and compare on $COMPARE_LAYER"
+first=1
+for k in $L0S; do
+  extra=()
+  [[ $first == 1 ]] && extra=(--gemma-scope "${GS[@]}") && first=0
+  $PY examples/compare_saes.py "$WORK/acts-train" "$COMPARE_LAYER" "$CMP/k$k" \
+    --archs topk batchtopk matryoshka --k "$k" "${COMMON[@]}" "${extra[@]}"
+done
+for c in $COEFS; do
+  $PY examples/compare_saes.py "$WORK/acts-train" "$COMPARE_LAYER" "$CMP/jumprelu-c$c" \
+    --archs jumprelu --l0-coef "$c" "${COMMON[@]}"
+done
+
+step "5/6 sparse probing and absorption"
+ln -sfn "$(realpath "$CMP")" "$WORK/compare"
+$PY examples/analyze_saes.py "$WORK" "$COMPARE_LAYER" --gemma-scope "${GS[@]}" \
+  $([[ ${TEST:-0} == 1 ]] && echo "--min-positives 5 --min-child 2")
+
+step "6/6 save results to b2crypt:runs/$RUN_NAME"
+rclone copy "$WORK" "b2crypt:runs/$RUN_NAME" --exclude "data/**" --exclude "acts-*/**" \
+  --exclude "gemma-scope-2/**" --exclude "compare/**" --transfers 16 --stats 60s --stats-one-line
+step "done in $(((SECONDS - t0) / 60)) min"

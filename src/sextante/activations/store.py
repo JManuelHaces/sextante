@@ -9,7 +9,8 @@ Layout::
 
 Every shard holds row-aligned tensors:
 
-``acts``        ``[N, d]`` activations (stored in ``dtype``, float16 by default)
+``acts``        ``[N, d]`` activations (stored in ``dtype``, bfloat16 by default:
+                residual norms of Gemma-family models exceed float16's 65,504)
 ``sample_idx``  ``[N]`` int64, index into ``samples.jsonl``
 ``position``    ``[N]`` int64, token position (ignoring padding) or image patch index
 ``is_image``    ``[N]`` bool, whether the row is an image token / patch
@@ -90,7 +91,7 @@ class ActivationWriter:
         self,
         path: str | Path,
         *,
-        dtype: torch.dtype = torch.float16,
+        dtype: torch.dtype = torch.bfloat16,
         shard_rows: int = 65_536,
         overwrite: bool = False,
         info: Mapping[str, Any] | None = None,
