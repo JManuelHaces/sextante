@@ -87,6 +87,7 @@ def test_scan_matches_brute_force(gemma_store, sae32):
     scan = scan_features(gemma_store, sae32, batch_rows=10)
     assert scan.point == "llm.1" and scan.n_samples == N_SAMPLES
     rows = gemma_store.load("llm.1")
+    rows = rows.select(rows.is_image | (rows.position != 0))  # BOS rows are skipped
     with torch.no_grad():
         latents = sae32.encode(rows.acts)
     for s in range(N_SAMPLES):
@@ -99,6 +100,15 @@ def test_scan_matches_brute_force(gemma_store, sae32):
     assert scan.n_rows == len(rows) and scan.n_image_rows == int(rows.is_image.sum())
     alive = ~scan.dead
     assert ((scan.image_fraction[alive] >= 0) & (scan.image_fraction[alive] <= 1 + 1e-9)).all()
+
+
+def test_scan_skips_bos_unless_asked(gemma_store, sae32):
+    rows = gemma_store.load("llm.1")
+    n_bos = int((~rows.is_image & (rows.position == 0)).sum())
+    assert n_bos == N_SAMPLES
+    full = scan_features(gemma_store, sae32, exclude_bos=False)
+    assert full.n_rows == len(rows)
+    assert scan_features(gemma_store, sae32).n_rows == len(rows) - n_bos
 
 
 def test_scan_text_rows_and_errors(gemma_store, sae32):

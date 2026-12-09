@@ -41,7 +41,7 @@ def make_store(path, acts: torch.Tensor, *, shard_rows: int = 1000, is_image=Non
             ActivationRows(
                 acts=acts,
                 sample_idx=torch.arange(n),
-                position=torch.zeros(n, dtype=torch.long),
+                position=torch.ones(n, dtype=torch.long),  # no BOS rows
                 is_image=is_image if is_image is not None else torch.zeros(n, dtype=torch.bool),
                 token_id=torch.zeros(n, dtype=torch.long),
             ),
@@ -474,3 +474,28 @@ def test_from_gemma_scope(tmp_path):
     (folder / "config.json").write_text(json.dumps({**cfg, "architecture": "topk"}))
     with pytest.raises(ValueError, match="architecture"):
         SAE.from_gemma_scope(folder)
+
+
+def test_loader_and_norm_scale_skip_bos(tmp_path):
+    acts = torch.ones(6, D_IN)
+    acts[0] *= 100  # a BOS row with a huge norm
+    path = tmp_path / "bos"
+    with ActivationWriter(path, shard_rows=10, dtype=torch.float32) as w:
+        w.add_samples([{}, {}])
+        w.add(
+            "llm.0",
+            ActivationRows(
+                acts=acts,
+                sample_idx=torch.tensor([0, 0, 0, 1, 1, 1]),
+                position=torch.tensor([0, 1, 2, 0, 1, 2]),
+                is_image=torch.zeros(6, dtype=torch.bool),
+                token_id=torch.zeros(6, dtype=torch.long),
+            ),
+            kind="llm",
+            layer=0,
+        )
+    store = ActivationStore(path)
+    rows = torch.cat(list(ActivationLoader(store, "llm.0", 2, drop_last=False)))
+    assert len(rows) == 4 and rows.max() == 1
+    assert len(torch.cat(list(ActivationLoader(store, "llm.0", 2, exclude_bos=False)))) == 6
+    assert abs(estimate_norm_scale(store, "llm.0") - 1.0) < 1e-6

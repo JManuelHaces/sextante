@@ -15,10 +15,17 @@ from ..activations import ActivationRows, ActivationStore
 RowFilter = Literal["all", "image", "text"]
 
 
-def _filter(rows: ActivationRows, which: RowFilter) -> ActivationRows:
-    if which == "all":
-        return rows
-    return rows.select(rows.is_image if which == "image" else ~rows.is_image)
+def _filter(rows: ActivationRows, which: RowFilter, exclude_bos: bool = False) -> ActivationRows:
+    """Keep image, text or all rows; ``exclude_bos`` drops the first text token of each
+    sample (BOS: in Gemma models its residual norm is 10x the others', so it would
+    dominate the squared error)."""
+    keep = None
+    if which != "all":
+        keep = rows.is_image if which == "image" else ~rows.is_image
+    if exclude_bos:
+        not_bos = rows.is_image | (rows.position != 0)
+        keep = not_bos if keep is None else keep & not_bos
+    return rows if keep is None else rows.select(keep)
 
 
 class ActivationLoader:
@@ -31,6 +38,7 @@ class ActivationLoader:
 
     Args:
         rows: Keep ``"all"`` rows, only ``"image"`` rows or only ``"text"`` rows.
+        exclude_bos: Drop each sample's first text token (BOS), as Gemma Scope does.
         buffer_shards: Shards mixed together. More means better shuffling, more RAM.
     """
 
@@ -47,6 +55,7 @@ class ActivationLoader:
         device: torch.device | str = "cpu",
         dtype: torch.dtype = torch.float32,
         seed: int = 0,
+        exclude_bos: bool = True,
     ) -> None:
         if rows not in ("all", "image", "text"):
             raise ValueError(f"rows must be 'all', 'image' or 'text', got {rows!r}")
@@ -60,6 +69,7 @@ class ActivationLoader:
         self.device = torch.device(device)
         self.dtype = dtype
         self.seed = seed
+        self.exclude_bos = exclude_bos
         self.epoch = 0
         self.shards = store.shard_paths(point)
         if not self.shards:
@@ -82,7 +92,9 @@ class ActivationLoader:
         carry: Tensor | None = None
         for start in range(0, len(shard_ids), self.buffer_shards):
             blocks = [
-                _filter(ActivationRows(**load_file(str(self.shards[i]))), self.rows).acts
+                _filter(
+                    ActivationRows(**load_file(str(self.shards[i]))), self.rows, self.exclude_bos
+                ).acts
                 for i in shard_ids[start : start + self.buffer_shards]
             ]
             if carry is not None:
@@ -116,12 +128,17 @@ class ActivationLoader:
 
 @torch.no_grad()
 def estimate_norm_scale(
-    store: ActivationStore, point: str, *, rows: RowFilter = "all", max_rows: int = 100_000
+    store: ActivationStore,
+    point: str,
+    *,
+    rows: RowFilter = "all",
+    max_rows: int = 100_000,
+    exclude_bos: bool = True,
 ) -> float:
     """Scale ``s`` such that ``s * x`` has mean L2 norm ``sqrt(d)`` (SAELens convention)."""
     norms, seen = [], 0
     for shard in store.iter_shards(point):
-        acts = _filter(shard, rows).acts.float()
+        acts = _filter(shard, rows, exclude_bos).acts.float()
         norms.append(acts.norm(dim=-1))
         seen += len(acts)
         if seen >= max_rows:

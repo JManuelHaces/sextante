@@ -112,7 +112,8 @@ def spliced_loss(
 
     The loss is next-token cross-entropy over text tokens (padding and image placeholder
     tokens are excluded as targets). ``positions`` restricts the splice on ``llm.*``
-    points to image or text tokens, to match an SAE trained only on those rows.
+    points to image or text tokens, to match an SAE trained only on those rows. The BOS
+    token (first attended position) is never spliced or ablated, as SAEs skip it.
     """
     mm = resolve(model)
     hp = mm.point(point)
@@ -127,11 +128,16 @@ def spliced_loss(
         inputs = _prepare_inputs(batch, device, dtype)
         input_ids = inputs["input_ids"]
         select = None
-        if hp.kind in ("llm", "module") and positions != "all":
-            if image_id is None:
-                raise ValueError("positions='image'/'text' needs an image token id")
-            is_image = input_ids == image_id
-            select = is_image if positions == "image" else ~is_image
+        if hp.kind in ("llm", "module"):
+            # never splice the BOS row (first attended token): SAEs are not trained on it
+            mask = inputs.get("attention_mask")
+            mask = torch.ones_like(input_ids) if mask is None else mask
+            select = (mask.cumsum(1) - 1) != 0
+            if positions != "all":
+                if image_id is None:
+                    raise ValueError("positions='image'/'text' needs an image token id")
+                is_image = input_ids == image_id
+                select &= is_image if positions == "image" else ~is_image
 
         losses = {}
         for mode in ("clean", "sae", "zero"):

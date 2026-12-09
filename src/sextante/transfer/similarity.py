@@ -21,7 +21,7 @@ from torch import Tensor
 
 from ..activations import ActivationStore
 from ..sae import SAE
-from ..sae.data import RowFilter
+from ..sae.data import RowFilter, _filter
 
 
 @dataclass
@@ -160,10 +160,12 @@ def pooled_activations(
     pool: str = "mean",
     rows: RowFilter = "all",
     samples: Sequence[int] | None = None,
+    exclude_bos: bool = True,
 ) -> Tensor:
     """One vector per sample: the mean (or max) of its rows at ``point``.
 
-    ``rows`` keeps only image or text rows. Samples with no kept rows get zeros.
+    ``rows`` keeps only image or text rows; ``exclude_bos`` skips each sample's BOS row.
+    Samples with no kept rows get zeros.
     """
     if pool not in ("mean", "max"):
         raise ValueError("pool must be 'mean' or 'max'")
@@ -173,8 +175,7 @@ def pooled_activations(
     count = torch.zeros(n, dtype=torch.long)
     peak = torch.full((n, d), float("-inf"))
     for shard in store.iter_shards(point):
-        if rows != "all":
-            shard = shard.select(shard.is_image if rows == "image" else ~shard.is_image)
+        shard = _filter(shard, rows, exclude_bos)
         if not len(shard):
             continue
         acts = shard.acts.float()

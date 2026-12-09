@@ -6,13 +6,14 @@
 #
 # 1. data      Open-I JSONL + the DICOM originals they use, from the encrypted bucket
 # 2. extract   MedGemma activations (bf16) at llm.9/17/22/29 for train and eval
-# 3. calibrate JumpReLU sparsity coefficients for the target L0 values
+# 3. calibrate JumpReLU initial thresholds and sparsity coefficients per target L0
 # 4. train     TopK, BatchTopK, Matryoshka at each target L0 and JumpReLU at the
 #              calibrated coefficients, all 16k wide on COMPARE_LAYER, same tokens;
 #              evaluated with the Gemma Scope 2 SAEs of that layer (EV, L0, dead,
 #              CE loss recovered, on image and text rows)
 # 5. analyze   sparse probing and absorption for every SAE (examples/analyze_saes.py)
-# 6. save      results (not the activations) to b2crypt:runs/<run name>
+# 6. save      activations, SAEs and results to b2crypt:runs/<run name> (not the DICOMs,
+#              already in the bucket, nor Gemma Scope, public)
 #
 # Every step skips work already on disk, so a failed run can be re-run.
 set -euo pipefail
@@ -99,8 +100,9 @@ if [[ ! -f "$CMP/calib/calibration.json" ]]; then
   $PY examples/calibrate_jumprelu.py "$WORK/acts-train" "$COMPARE_LAYER" "$CMP/calib" \
     --targets $L0S --d-sae "$D_SAE" --tokens "$CALIB_TOKENS"
 fi
-COEFS=$($PY -c "import json; print(' '.join(f'{c:.4g}' for c in json.load(open('$CMP/calib/calibration.json'))['coefs']))")
-echo "JumpReLU coefficients: $COEFS"
+JUMP=$($PY -c "import json; c = json.load(open('$CMP/calib/calibration.json'));
+print(' '.join(f\"{int(t)}:{x['threshold']:.4g}:{x['coef']:.4g}\" for t, x in zip(c['targets'], c['chosen'])))")
+echo "JumpReLU (target:threshold:coef): $JUMP"
 
 step "4/6 train and compare on $COMPARE_LAYER"
 first=1
@@ -110,9 +112,10 @@ for k in $L0S; do
   $PY examples/compare_saes.py "$WORK/acts-train" "$COMPARE_LAYER" "$CMP/k$k" \
     --archs topk batchtopk matryoshka --k "$k" "${COMMON[@]}" "${extra[@]}"
 done
-for c in $COEFS; do
-  $PY examples/compare_saes.py "$WORK/acts-train" "$COMPARE_LAYER" "$CMP/jumprelu-c$c" \
-    --archs jumprelu --l0-coef "$c" "${COMMON[@]}"
+for spec in $JUMP; do
+  IFS=: read -r target thr coef <<<"$spec"
+  $PY examples/compare_saes.py "$WORK/acts-train" "$COMPARE_LAYER" "$CMP/j$target" \
+    --archs jumprelu --jumprelu-threshold "$thr" --l0-coef "$coef" "${COMMON[@]}"
 done
 
 step "5/6 sparse probing and absorption"
@@ -121,6 +124,6 @@ $PY examples/analyze_saes.py "$WORK" "$COMPARE_LAYER" --gemma-scope "${GS[@]}" \
   $([[ ${TEST:-0} == 1 ]] && echo "--min-positives 5 --min-child 2")
 
 step "6/6 save results to b2crypt:runs/$RUN_NAME"
-rclone copy "$WORK" "b2crypt:runs/$RUN_NAME" --exclude "data/**" --exclude "acts-*/**" \
+rclone copy "$WORK" "b2crypt:runs/$RUN_NAME" --exclude "data/**" \
   --exclude "gemma-scope-2/**" --exclude "compare/**" --transfers 16 --stats 60s --stats-one-line
 step "done in $(((SECONDS - t0) / 60)) min"

@@ -20,7 +20,7 @@ from torch import Tensor
 
 from ..activations import ActivationStore
 from ..sae import SAE
-from ..sae.data import RowFilter
+from ..sae.data import RowFilter, _filter
 
 _TENSORS = ("sample_max", "fire_count", "act_sum", "image_act_sum", "image_fire_count")
 
@@ -127,11 +127,13 @@ def scan_features(
     *,
     rows: RowFilter = "all",
     batch_rows: int = 8192,
+    exclude_bos: bool = True,
 ) -> FeatureScan:
     """Encode every row of ``point`` with ``sae`` and aggregate per sample and feature.
 
     ``point`` defaults to the point recorded in ``sae.cfg.metadata`` by ``train_sae``.
-    ``rows`` restricts the scan to image or text rows (match how the SAE was trained).
+    ``rows`` restricts the scan to image or text rows (match how the SAE was trained);
+    ``exclude_bos`` skips each sample's BOS row, which SAEs are not trained on.
     """
     if not isinstance(store, ActivationStore):
         store = ActivationStore(store)
@@ -152,8 +154,7 @@ def scan_features(
     n_rows = n_image = 0
 
     for shard in store.iter_shards(point):
-        if rows != "all":
-            shard = shard.select(shard.is_image if rows == "image" else ~shard.is_image)
+        shard = _filter(shard, rows, exclude_bos)
         for start in range(0, len(shard), batch_rows):
             block = shard.select(slice(start, start + batch_rows))
             latents = sae.encode(block.acts.to(device))

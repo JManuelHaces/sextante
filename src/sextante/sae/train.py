@@ -39,6 +39,8 @@ class TrainConfig:
     Args:
         total_tokens: Rows to train on (``steps = total_tokens // batch_size``).
         rows: Train on ``"all"`` rows, only ``"image"`` or only ``"text"`` rows.
+        exclude_bos: Skip each sample's BOS row (huge norm in Gemma models; Gemma Scope
+            excludes it too).
         normalize_inputs: Estimate ``input_scale`` so inputs have mean norm ``sqrt(d_in)``.
         aux_k: Dead latents used by the TopK auxiliary loss (default ``d_in // 2``).
         dead_after_tokens: A latent that has not fired for this many rows is dead.
@@ -57,6 +59,7 @@ class TrainConfig:
     decay_fraction: float = 0.2
     max_grad_norm: float | None = 1.0
     rows: RowFilter = "all"
+    exclude_bos: bool = True
     normalize_inputs: bool = True
     init_b_dec_to_mean: bool = True
     aux_k: int | None = None
@@ -182,13 +185,18 @@ def train_sae(
         buffer_shards=train_cfg.buffer_shards,
         device=device,
         seed=train_cfg.seed,
+        exclude_bos=train_cfg.exclude_bos,
     )
     batches: Iterator[Tensor] = loader.forever()
 
     if not resume:
         with torch.no_grad():
             if train_cfg.normalize_inputs:
-                sae.input_scale.fill_(estimate_norm_scale(store, point, rows=train_cfg.rows))
+                sae.input_scale.fill_(
+                    estimate_norm_scale(
+                        store, point, rows=train_cfg.rows, exclude_bos=train_cfg.exclude_bos
+                    )
+                )
             if train_cfg.init_b_dec_to_mean:
                 sae.b_dec.copy_((next(batches) * sae.input_scale).mean(0))
 

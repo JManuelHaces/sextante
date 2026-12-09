@@ -86,7 +86,7 @@ def test_pooled_activations(tmp_path, tiny_gemma3):
         sel = (rows.sample_idx == s) & rows.is_image
         torch.testing.assert_close(mean[s], rows.acts[sel].mean(0))
     for out_i, s in enumerate([2, 0]):
-        sel = (rows.sample_idx == s) & ~rows.is_image
+        sel = (rows.sample_idx == s) & ~rows.is_image & (rows.position != 0)  # no BOS
         torch.testing.assert_close(peak[out_i], rows.acts[sel].max(0).values)
     with pytest.raises(ValueError):
         pooled_activations(store, "llm.1", pool="median")

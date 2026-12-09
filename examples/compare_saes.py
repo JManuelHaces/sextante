@@ -157,11 +157,12 @@ def main() -> None:
         processor = AutoProcessor.from_pretrained(args.model)
         model = AutoModelForImageTextToText.from_pretrained(args.model, dtype=torch.bfloat16)
         model = model.to("cuda").eval()
-        samples = read_jsonl(args.data)
+        samples = read_jsonl(args.data)[: 4 * args.splice_batches]
         root = args.image_root or args.data.parent
+        # decode the images once; every SAE and splice position reuses the same batches
+        data = list(batches(samples, processor, root, 4, DEFAULT_PROMPT))
         for name, sae in saes.items():
             for positions in ("all", "image", "text"):
-                data = batches(samples, processor, root, 4, DEFAULT_PROMPT)
                 key = "spliced" if positions == "all" else f"spliced_{positions}"
                 try:
                     results[name][key] = spliced_loss(
