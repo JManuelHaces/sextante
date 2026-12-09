@@ -135,6 +135,7 @@ def main() -> None:
     parser.add_argument("--gemma-scope", nargs="*", default=[])
     parser.add_argument("--min-positives", type=int, default=20)
     parser.add_argument("--min-child", type=int, default=30)
+    parser.add_argument("--rows", nargs="+", default=list(ROWS), choices=ROWS)
     args = parser.parse_args()
 
     sextante.get_logger()
@@ -161,11 +162,11 @@ def main() -> None:
     print(f"{len(samples)} samples, labels: {list(labels)}\nparent/child pairs: {pairs}")
 
     pooled = {
-        r: torch.cat([pooled_activations(s, args.point, rows=r) for s in stores]) for r in ROWS
+        r: torch.cat([pooled_activations(s, args.point, rows=r) for s in stores]) for r in args.rows
     }
     dense = {
         r: {k: cross_validated_probe(pooled[r], y).as_dict() for k, y in labels.items()}
-        for r in ROWS
+        for r in args.rows
     }
     concepts = {}
     for p, c in pairs:
@@ -179,7 +180,7 @@ def main() -> None:
                     "direction": fit_logistic(pooled[r], y).direction,
                     "logits": out_of_fold_logits(pooled[r], y),
                 }
-                for r in ROWS
+                for r in args.rows
             },
         }
 
@@ -197,7 +198,7 @@ def main() -> None:
             else SAE.load(folder, device=device)
         )
         probing["saes"][name], absorb["saes"][name] = {}, {}
-        for r in ROWS:
+        for r in args.rows:
             scan = scan_both(
                 stores, sae, args.point, r, out / name.replace(":", "__") / f"scan-{r}"
             )
@@ -232,10 +233,10 @@ def main() -> None:
 
     (out / "probing.json").write_text(json.dumps(probing, indent=1))
     (out / "absorption.json").write_text(json.dumps(absorb, indent=1))
-    print(f"\n{'SAE':<48}" + "".join(f"{'k=1 ' + r:>12}{'abs ' + r:>11}" for r in ROWS))
+    print(f"\n{'SAE':<48}" + "".join(f"{'k=1 ' + r:>12}{'abs ' + r:>11}" for r in args.rows))
     for name in saes:
         line = f"{name:<48}"
-        for r in ROWS:
+        for r in args.rows:
             k1 = [v["scores"]["1"]["auroc"] for v in probing["saes"][name][r].values()]
             ab = [v["absorption_rate"] for v in absorb["saes"][name][r].values()]
             line += f"{sum(k1) / len(k1):>12.3f}{sum(ab) / max(len(ab), 1):>11.3f}"

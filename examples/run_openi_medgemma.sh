@@ -74,6 +74,8 @@ import sys, torch, sextante
 for split in ("train", "eval"):
     s = sextante.ActivationStore(f"{sys.argv[1]}/acts-{split}")
     for p in s.points:
+        if not all(f.exists() for f in s.shard_paths(p)):
+            print(f"{split} {p}: not on disk, skipped"); continue
         n = bad = 0
         for sh in s.iter_shards(p):
             n += len(sh)
@@ -124,6 +126,9 @@ $PY examples/analyze_saes.py "$WORK" "$COMPARE_LAYER" --gemma-scope "${GS[@]}" \
   $([[ ${TEST:-0} == 1 ]] && echo "--min-positives 5 --min-child 2")
 
 step "6/6 save results to b2crypt:runs/$RUN_NAME"
+# SKIP_ACTS=1: the activations are already in the bucket (run 1)
 rclone copy "$WORK" "b2crypt:runs/$RUN_NAME" --exclude "data/**" \
-  --exclude "gemma-scope-2/**" --exclude "compare/**" --transfers 16 --stats 60s --stats-one-line
+  --exclude "gemma-scope-2/**" --exclude "compare/**" \
+  $([[ ${SKIP_ACTS:-0} == 1 ]] && echo "--exclude acts-*/** --exclude analysis/*/scan-*/**") \
+  --transfers 16 --stats 60s --stats-one-line
 step "done in $(((SECONDS - t0) / 60)) min"
