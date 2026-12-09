@@ -91,6 +91,13 @@ def main() -> None:
     parser.add_argument("--jumprelu-bandwidth", type=float, default=0.05)
     parser.add_argument("--tokens", type=lambda s: int(s.replace("_", "")), default=30_000_000)
     parser.add_argument("--batch-size", type=int, default=4096)
+    parser.add_argument(
+        "--dead-after-tokens",
+        type=lambda s: int(s.replace("_", "")),
+        default=1_000_000,
+        help="rows without firing before a latent counts as dead (aux-k revives those); "
+        "keep it well below --tokens, or the auxiliary loss never acts",
+    )
     parser.add_argument("--lr", type=float, default=2e-4)
     parser.add_argument("--rows", choices=["all", "image", "text"], default="all")
     parser.add_argument("--eval-batches", type=int, default=50)
@@ -127,6 +134,7 @@ def main() -> None:
                 lr=args.lr,
                 rows=args.rows,
                 l0_coef=args.l0_coef,
+                dead_after_tokens=args.dead_after_tokens,
                 seed=args.seed,
                 log_every=500,
             ),

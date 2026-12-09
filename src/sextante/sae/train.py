@@ -43,7 +43,9 @@ class TrainConfig:
             excludes it too).
         normalize_inputs: Estimate ``input_scale`` so inputs have mean norm ``sqrt(d_in)``.
         aux_k: Dead latents used by the TopK auxiliary loss (default ``d_in // 2``).
-        dead_after_tokens: A latent that has not fired for this many rows is dead.
+        dead_after_tokens: A latent that has not fired for this many rows is dead (and
+            the TopK auxiliary loss works on it). Keep it well below ``total_tokens``:
+            with a window as long as the run, the auxiliary loss never acts.
         l0_coef: JumpReLU sparsity coefficient. Depends on data; sweep it.
         sparsity_warmup_steps: Steps to ramp ``l0_coef`` from 0.
         decay_fraction: Final fraction of steps over which the LR decays linearly to 0.
@@ -203,6 +205,13 @@ def train_sae(
     optimizer = torch.optim.Adam(sae.parameters(), lr=train_cfg.lr, betas=train_cfg.adam_betas)
     scheduler = torch.optim.lr_scheduler.LambdaLR(optimizer, lambda s: _lr_factor(s, train_cfg))
     aux_k = train_cfg.aux_k or max(1, d_in // 2)
+    if sae_cfg.activation != "jumprelu" and train_cfg.dead_after_tokens >= train_cfg.total_tokens:
+        logger.warning(
+            "dead_after_tokens (%d) >= total_tokens (%d): no latent can count as dead, so "
+            "the auxiliary loss never acts",
+            train_cfg.dead_after_tokens,
+            train_cfg.total_tokens,
+        )
     prefixes = sae_cfg.matryoshka
     if prefixes is not None:
         weights = torch.tensor(train_cfg.matryoshka_weights or [1.0] * len(prefixes), device=device)
