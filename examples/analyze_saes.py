@@ -27,7 +27,9 @@ from __future__ import annotations
 
 import argparse
 import json
+import multiprocessing
 from collections import Counter
+from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
 import torch
@@ -47,6 +49,21 @@ from sextante.transfer import pooled_activations
 
 KS = (1, 2, 4, 8, 16)
 ROWS = ("image", "text")
+_X: torch.Tensor | None = None  # per-sample activations shared with forked workers
+
+
+def _probe(y: torch.Tensor):
+    torch.set_num_threads(1)
+    return sparse_probing(_X, y, KS)
+
+
+def probe_all(x: torch.Tensor, ys: dict) -> dict:
+    """sparse_probing for every label, in parallel processes (forked, sharing ``x``)."""
+    global _X
+    _X = x
+    ctx = multiprocessing.get_context("fork")
+    with ProcessPoolExecutor(min(len(ys), 48), mp_context=ctx) as pool:
+        return dict(zip(ys, pool.map(_probe, ys.values()), strict=True))
 
 
 def parent_child_pairs(samples: list[dict], min_child: int, lo: float, hi: float) -> list:
@@ -185,12 +202,13 @@ def main() -> None:
                 stores, sae, args.point, r, out / name.replace(":", "__") / f"scan-{r}"
             )
             x = scan.sample_max
-            probing["saes"][name][r] = {
-                k: sparse_probing(x, y, KS).as_dict() for k, y in labels.items()
-            }
+            jobs = {("label", k): y for k, y in labels.items()}
+            jobs |= {("parent", p): info["y"] for p, info in concepts.items()}
+            probes = probe_all(x, jobs)
+            probing["saes"][name][r] = {k: probes[("label", k)].as_dict() for k in labels}
             absorb["saes"][name][r] = {}
             for p, info in concepts.items():
-                main = main_latents(sparse_probing(x, info["y"], KS))
+                main = main_latents(probes[("parent", p)])
                 res = absorption(
                     x,
                     sae.W_dec.detach().cpu(),

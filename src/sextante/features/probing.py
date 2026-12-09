@@ -70,19 +70,25 @@ def fit_logistic(
     z = (x - mean) / std
     n_pos = float(y.sum())
     pos_weight = torch.tensor((len(y) - n_pos) / max(n_pos, 1.0), dtype=torch.float64)
+    pw = float(pos_weight) if balanced else 1.0
+    coef = y * pw + (1 - y)  # d loss / d logit = sigmoid * coef - pw * y
     w = torch.zeros(z.shape[1], dtype=torch.float64, requires_grad=True)
     b = torch.zeros((), dtype=torch.float64, requires_grad=True)
     opt = torch.optim.LBFGS([w, b], lr=1.0, max_iter=max_iter, line_search_fn="strong_wolfe")
 
     def closure() -> Tensor:
-        opt.zero_grad()
-        loss = (
-            F.binary_cross_entropy_with_logits(
-                z @ w + b, y, pos_weight=pos_weight if balanced else None
+        # analytic gradient (no autograd), so probes can run in forked worker processes
+        with torch.no_grad():
+            s = z @ w + b
+            loss = (
+                F.binary_cross_entropy_with_logits(
+                    s, y, pos_weight=pos_weight if balanced else None
+                )
+                + 0.5 * l2 * w.pow(2).sum()
             )
-            + 0.5 * l2 * w.pow(2).sum()
-        )
-        loss.backward()
+            g = (torch.sigmoid(s) * coef - pw * y) / len(y)
+            w.grad = z.T @ g + l2 * w
+            b.grad = g.sum().reshape(())
         return loss
 
     opt.step(closure)
