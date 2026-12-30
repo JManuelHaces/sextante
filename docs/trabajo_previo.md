@@ -29,7 +29,7 @@ PSF-Med (mismo modelo, misma capa) y Tree SAE (la activación padre → hijo ya 
 Bouzid (Microsoft) no logró quitar el marcapasos restando un solo latente, lo que respalda nuestro "un latente no
 basta".
 
-**Pendiente urgente:** comprobar nuestros números de Gemma Scope (ver "Pendientes" al final).
+**Gemma Scope:** comprobado; nuestros números son correctos y la diferencia con PSF-Med es de medida (ver "Pendientes" al final).
 
 ## Papers médicos
 
