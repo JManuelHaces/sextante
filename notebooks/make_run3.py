@@ -23,6 +23,13 @@ def code(s):
     )
 
 
+def note(s):
+    md(
+        "> **📝 Mis notas (borrador)**\n>\n"
+        + "\n".join("> " + line if line else ">" for line in s.strip("\n").split("\n"))
+    )
+
+
 md(r"""
 # Corrida 3: semillas, absorción en la imagen, inglés vs español e intervenciones
 
@@ -136,6 +143,11 @@ print("semillas con resultados:",
       "| intervención:", INTER is not None)
 """)
 
+note(r"""
+- No cambié modelo ni datos: reviso si lo de las corridas 1 y 2 aguanta.
+- 4 huecos: una semilla, solo texto, solo inglés, sin causalidad.
+""")
+
 md(r"""
 ## 1. Semillas: ¿las diferencias entre arquitecturas sobreviven a otra inicialización?
 
@@ -167,6 +179,12 @@ for cfg in CFGS:
         row.append(fmt(*ms([v[key] for v in vals]), d))
     rows.append(row)
 table(["SAE", "semillas", "L0", "EV", "EV imagen", "EV texto", "muertos"], rows)
+""")
+
+note(r"""
+- Entre semillas casi no varía (± 0.0003): las diferencias son de la arquitectura.
+- En EV todas empatan.
+- Latentes muertos: Matryoshka 13 %, TopK 29 %, JumpReLU 55 % (robusto).
 """)
 
 md(r"""
@@ -207,6 +225,12 @@ display(Markdown("**Absorción por token (%), media ± d.e. sobre semillas**"))
 table(["SAE"] + [cat_es[c] for c in cats], rows)
 """)
 
+note(r"""
+- Puntos = semillas, barra = media.
+- Matryoshka: ~0 % de absorción en las 3 semillas.
+- TopK/JumpReLU a L0 bajo absorben, pero varía mucho por semilla (el 21 % de antes era en parte suerte).
+""")
+
 md(r"""
 ### 1.3 Sondas dispersas en PadChest-GR (etiquetas de radiólogo), por semilla
 
@@ -242,6 +266,11 @@ if gs:
 ax.set_xticks(range(len(CFGS)), [nice(c) for c in CFGS], rotation=45, ha="right")
 ax.set_ylim(0.6, 0.8); ax.set_ylabel("AUROC media, k = 1"); ax.set_title("PadChest-GR, un latente por hallazgo")
 fig.tight_layout(); plt.show()
+""")
+
+note(r"""
+- Diferencias ≤ 0.02 AUROC: para detectar, la arquitectura casi no importa.
+- Gemma Scope sigue abajo.
 """)
 
 md(r"""
@@ -325,6 +354,13 @@ if IMAGE[0]:
     fig.tight_layout(); plt.show()
 """)
 
+note(r"""
+- Nuevo: absorción en la imagen con las cajas de los radiólogos.
+- Absorción ≈ 0 % en todas: parece fenómeno del texto.
+- Matryoshka detecta mejor en el parche (0.79) y se calla menos en la caja (10 %).
+- Todas se concentran 4–6× en la caja (Gemma Scope 2.9×).
+""")
+
 md(r"""
 ## 3. Inglés vs español (PadChest-GR)
 
@@ -385,6 +421,13 @@ if ENES:
     display(Markdown("**Pares de palabras: ¿el mejor latente es el mismo en inglés y en español?** "
                      "(✔ = mismo latente top-1; J5 = Jaccard de los 5 mejores)"))
     table(["par EN/ES"] + hdr, rows)
+""")
+
+note(r"""
+- SAEs entrenadas solo en inglés reconstruyen el español casi igual (0.92 vs 0.94).
+- Sondas pasan de inglés a español casi sin pérdida.
+- Mismo latente en ~la mitad de los pares de palabras.
+- Latente 9742 (TopK): derrame en imagen y en "effusion"/"derrame".
 """)
 
 md(r"""
@@ -461,6 +504,14 @@ if INTER:
                     shown += 1
 """)
 
+note(r"""
+- Apagar 1 latente: no cambia nada (concepto repartido).
+- Apagar 16: marcapasos 75 % → 5 % (0 % en todos los tokens); control sin efecto.
+- Ejemplo: dice "esternotomía y clips" en vez de marcapasos.
+- Encenderlo en normales no lo induce: necesario, no suficiente.
+- Límites: n chica, palabras clave, una capa.
+""")
+
 md(r"""
 ## 5. Conclusiones
 
@@ -504,6 +555,12 @@ md(r"""
 
 **Límites.** Una sola capa (17) y un solo modelo; 11–40 estudios por hallazgo en la intervención; menciones
 detectadas por palabras clave; la absorción en imagen depende de reglas de caja → parche (≥ 50 % de la celda).
+""")
+
+note(r"""
+- Matryoshka: no gana en reconstrucción ni detección, pero es la más confiable para interpretar.
+- Ya hay evidencia causal.
+- Siguiente: más capas, más estudios, radiólogo (kappa), LLaVA-Med.
 """)
 
 nb = {
