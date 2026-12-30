@@ -54,32 +54,39 @@ md(r"""
 1. **Prueba causal.** Apagar los 16 latentes de marcapasos hace que MedGemma deje de mencionarlo (75 % → 5 %);
    un latente de control no cambia nada. El modelo no se vuelve "ciego": describe "esternotomía y clips
    quirúrgicos". La SAE separó *"veo metal"* de *"es un marcapasos"*.
+   [→ tabla](#intervencion) · [→ ejemplo](#ejemplos)
    - Asimetría: apagar borra el hallazgo, pero encenderlo (hasta 20×) no lo crea. Los latentes son
-     **necesarios pero no suficientes**; en texto el *steering* suele funcionar, aquí no.
+     **necesarios pero no suficientes**; en texto el *steering* suele funcionar, aquí no. [→ dosis-respuesta](#dosis)
 2. **Matryoshka: la mejor para interpretar, no para reconstruir** (con 3 semillas). No gana en reconstrucción
    ni detección, pero no absorbe, desperdicia menos latentes y se calla menos dentro de la lesión.
+   [→ latentes muertos](#recon) · [→ absorción por token](#absorcion-token) · [→ imagen](#imagen) · [→ sondas](#sondas-gr)
 3. **Advertencia metodológica.** La absorción de TopK/JumpReLU va de 2 % a 24 % solo con cambiar la semilla:
-   un número de absorción de una sola SAE no es confiable.
+   un número de absorción de una sola SAE no es confiable. [→ puntos por semilla](#absorcion-token)
 
 **Curioso, pero hay que verificar**
 
 - **No hay absorción en la imagen, solo en el texto.** Sería nuevo (nadie la había medido con cajas de
   radiólogos), pero hay que descartar que la métrica sea poco sensible en parches.
+  [→ resumen](#imagen) · [→ por hallazgo](#imagen-por-hallazgo)
 - **Latente 9742 (TopK):** mejor detector de derrame en la imagen y uno de los principales para "effusion" y
-  "derrame" en el texto: multimodal y bilingüe a la vez.
+  "derrame" en el texto: multimodal y bilingüe a la vez. [→ evidencia](#latente-9742)
 - **SAEs entrenadas solo en inglés sirven en español:** útil para hospitales hispanohablantes.
+  [→ reconstrucción y sondas](#en-es) · [→ pares de palabras](#pares-palabras)
 
 **Lo débil (no sobrevender)**
 
 - Intervención con pocos estudios (11–40 por hallazgo; 20 con marcapasos) y menciones por palabras clave.
-- Una sola capa (17) y un solo modelo.
-- La sonda nasogástrica casi no se menciona de base (27 %): poca señal.
+  [→ tabla](#intervencion)
+- Una sola capa (17) y un solo modelo. [→ límites](#conclusiones)
+- La sonda nasogástrica casi no se menciona de base (27 %): poca señal. [→ tabla](#intervencion)
 
 **Para convertirlo en paper**
 
 1. Curva de cuántos latentes hay que apagar (1, 2, 4, 8, 16, 32) para borrar el hallazgo, TopK vs Matryoshka.
 2. Más estudios por hallazgo y un juez más fino que palabras clave (un LLM que lea el reporte).
 3. Prueba de sensibilidad de la absorción en imagen (absorción plantada), para poder afirmar que no existe.
+
+[→ conclusiones completas](#conclusiones)
 
 **Mensaje para los asesores:** Matryoshka da los latentes más confiables, y ya mostramos que esos latentes
 controlan causalmente lo que escribe MedGemma.
@@ -192,6 +199,7 @@ md(r"""
 Cada número es **media ± desviación estándar sobre 3 semillas** (0, 1, 2). Una diferencia entre arquitecturas
 que es menor que la variación entre semillas no es una diferencia.
 
+<a id="recon"></a>
 ### 1.1 Reconstrucción (Open-I, evaluación)
 """)
 
@@ -228,6 +236,7 @@ en TopK/JumpReLU un latente que pierde la competencia al inicio deja de activars
 """)
 
 md(r"""
+<a id="absorcion-token"></a>
 ### 1.2 Absorción por token (palabras del reporte), por semilla
 
 Misma medición que en la corrida 2: tasa de **absorción** (el latente principal de la categoría se calla y otro
@@ -275,6 +284,7 @@ general siga existiendo en el prefijo, por eso no se calla.
 """)
 
 md(r"""
+<a id="sondas-gr"></a>
 ### 1.3 Sondas dispersas en PadChest-GR (etiquetas de radiólogo), por semilla
 
 AUROC media sobre los 43 hallazgos con un solo latente (k = 1) y con 16 (k = 16), filas de imagen.
@@ -320,6 +330,7 @@ la expone. Gemma Scope se entrenó con texto general, no con radiografías.
 """)
 
 md(r"""
+<a id="imagen"></a>
 ## 2. Absorción en la imagen, con las cajas de los radiólogos
 
 Para cada hallazgo con cajas (y para grupos: dispositivos, pleura, opacidades, aorta, columna/costillas):
@@ -376,6 +387,11 @@ for ax, (key, title) in zip(axes, [("mean_absorption_rate", "absorción en parch
 fig.tight_layout(); plt.show()
 """)
 
+md(r"""
+<a id="imagen-por-hallazgo"></a>
+#### Absorción en la imagen por hallazgo
+""")
+
 code(r"""
 # Por concepto: absorción en parches para las SAEs de L0 64 (semilla 0) y Gemma Scope
 if IMAGE[0]:
@@ -411,6 +427,7 @@ cubren más parches de la lesión, pero por eso sus mapas son un poco más difus
 """)
 
 md(r"""
+<a id="en-es"></a>
 ## 3. Inglés vs español (PadChest-GR)
 
 La misma radiografía, el mismo prompt en inglés, y el reporte del radiólogo en inglés o en español (*teacher
@@ -454,6 +471,11 @@ if ENES:
     fig.tight_layout(); plt.show()
 """)
 
+md(r"""
+<a id="pares-palabras"></a>
+#### Pares de palabras inglés / español
+""")
+
 code(r"""
 if ENES:
     n0 = next((n for n in ENES["saes"] if n.endswith("k64:topk")), next(iter(ENES["saes"])))
@@ -472,6 +494,24 @@ if ENES:
     table(["par EN/ES"] + hdr, rows)
 """)
 
+md(r"""
+<a id="latente-9742"></a>
+#### Un latente de imagen y de texto: 9742 (TopK L0 64)
+
+El mejor latente para derrame pleural en los **parches de la imagen** (sonda de PadChest-GR, k = 1) también está
+entre los mejores para la **palabra** "effusion" en inglés y "derrame" en español.
+""")
+
+code(r"""
+lat_img = PROBE[0]["saes"]["k64:topk"]["image"]["has_pleural_effusion"]
+w = ENES["saes"]["k64:topk"]["words"]["effusion"] if ENES else None
+table(["dónde", "mejores latentes (en orden)", "AUROC k=1"], [
+    ["imagen: derrame pleural (PadChest-GR)", lat_img["latents"][:5], f"{lat_img['scores']['1']['auroc']:.3f}"],
+    ["texto: 'effusion' (inglés)", w["en_top"] if w else "–", f"{w['auroc_en_latent_on_en']:.3f}" if w else "–"],
+    ["texto: 'derrame' (español)", w["es_top"] if w else "–", f"{w['auroc_es_latent_on_es']:.3f}" if w else "–"],
+])
+""")
+
 note(r"""
 - Las SAEs entrenadas solo en inglés funcionan casi igual en español.
 - Lo que aprende una sonda en inglés sirve en español.
@@ -482,6 +522,7 @@ parte en más tokens (1.7 vs 1.3 por palabra; hipótesis, no medido).
 """)
 
 md(r"""
+<a id="intervencion"></a>
 ## 4. Intervención causal sobre el reporte que escribe MedGemma
 
 Generación greedy con el prompt de siempre. Las ediciones conservan el error de la SAE: solo se cambia la
@@ -513,6 +554,11 @@ else:
     print("sin resultados de intervención")
 """)
 
+md(r"""
+<a id="dosis"></a>
+#### Encender el latente en estudios normales (dosis-respuesta)
+""")
+
 code(r"""
 if INTER:
     labels = list(INTER["concepts"])
@@ -532,6 +578,11 @@ if INTER:
     np.atleast_1d(axes)[0].set_ylabel("fracción de reportes que lo mencionan")
     np.atleast_1d(axes)[0].legend(fontsize=8)
     fig.tight_layout(); plt.show()
+""")
+
+md(r"""
+<a id="ejemplos"></a>
+#### Ejemplos: reporte original vs editado
 """)
 
 code(r"""
@@ -566,6 +617,7 @@ solo no baste es hipótesis: el modelo probablemente también necesita la eviden
 """)
 
 md(r"""
+<a id="conclusiones"></a>
 ## 5. Conclusiones
 
 **1. Semillas: qué diferencias son reales.**
