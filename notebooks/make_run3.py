@@ -24,10 +24,7 @@ def code(s):
 
 
 def note(s):
-    md(
-        "> **📝 Mis notas (borrador)**\n>\n"
-        + "\n".join("> " + line if line else ">" for line in s.strip("\n").split("\n"))
-    )
+    md("\n".join("> " + line if line else ">" for line in s.strip("\n").split("\n")))
 
 
 md(r"""
@@ -144,8 +141,10 @@ print("semillas con resultados:",
 """)
 
 note(r"""
-- No cambié modelo ni datos: reviso si lo de las corridas 1 y 2 aguanta.
-- 4 huecos: una semilla, solo texto, solo inglés, sin causalidad.
+- Revisamos si lo de las corridas 1 y 2 aguanta: otras semillas, la imagen, el español y una prueba causal.
+- No cambiamos modelo ni datos.
+
+*Por qué:* reusamos las activaciones guardadas de MedGemma; solo se reentrenan SAEs y se corren análisis nuevos.
 """)
 
 md(r"""
@@ -182,9 +181,11 @@ table(["SAE", "semillas", "L0", "EV", "EV imagen", "EV texto", "muertos"], rows)
 """)
 
 note(r"""
-- Entre semillas casi no varía (± 0.0003): las diferencias son de la arquitectura.
-- En EV todas empatan.
-- Latentes muertos: Matryoshka 13 %, TopK 29 %, JumpReLU 55 % (robusto).
+- Las semillas casi no cambian la reconstrucción; las arquitecturas siguen empatadas.
+- Matryoshka desperdicia menos latentes (13 % muertos vs 29 % TopK, 55 % JumpReLU).
+
+*Por qué (probable):* en Matryoshka los primeros latentes deben reconstruir solos, así que casi todos reciben gradiente;
+en TopK/JumpReLU un latente que pierde la competencia al inicio deja de activarse y ya no aprende.
 """)
 
 md(r"""
@@ -226,9 +227,12 @@ table(["SAE"] + [cat_es[c] for c in cats], rows)
 """)
 
 note(r"""
-- Puntos = semillas, barra = media.
-- Matryoshka: ~0 % de absorción en las 3 semillas.
-- TopK/JumpReLU a L0 bajo absorben, pero varía mucho por semilla (el 21 % de antes era en parte suerte).
+- Matryoshka no absorbe con ninguna semilla.
+- TopK y JumpReLU a L0 bajo sí, pero cuánto depende mucho de la semilla.
+
+*Por qué:* con pocos latentes activos conviene un latente específico ("spine") que reemplace al general
+("anatomía"); qué palabras se separan así depende de la inicialización. Matryoshka obliga a que el latente
+general siga existiendo en el prefijo, por eso no se calla.
 """)
 
 md(r"""
@@ -269,8 +273,11 @@ fig.tight_layout(); plt.show()
 """)
 
 note(r"""
-- Diferencias ≤ 0.02 AUROC: para detectar, la arquitectura casi no importa.
-- Gemma Scope sigue abajo.
+- Para detectar hallazgos todas son casi iguales (≤ 0.02 AUROC).
+- Gemma Scope queda abajo.
+
+*Por qué:* la información está en el residual de MedGemma (la sonda densa llega a ~0.8); cualquier SAE razonable
+la expone. Gemma Scope se entrenó con texto general, no con radiografías.
 """)
 
 md(r"""
@@ -355,10 +362,13 @@ if IMAGE[0]:
 """)
 
 note(r"""
-- Nuevo: absorción en la imagen con las cajas de los radiólogos.
-- Absorción ≈ 0 % en todas: parece fenómeno del texto.
-- Matryoshka detecta mejor en el parche (0.79) y se calla menos en la caja (10 %).
-- Todas se concentran 4–6× en la caja (Gemma Scope 2.9×).
+- En la imagen no hay absorción: si el latente se calla dentro de la caja, ningún otro lo reemplaza.
+- Matryoshka detecta mejor el hallazgo en el parche y se calla menos dentro de la lesión.
+- Todas se concentran 4–6× en la caja de los radiólogos.
+
+*Por qué (hipótesis):* la absorción aparece cuando hay subcasos muy frecuentes que conviene separar (palabras concretas);
+en los parches cada hallazgo varía de forma continua, sin subcasos. Los latentes generales de Matryoshka
+cubren más parches de la lesión, pero por eso sus mapas son un poco más difusos.
 """)
 
 md(r"""
@@ -424,10 +434,12 @@ if ENES:
 """)
 
 note(r"""
-- SAEs entrenadas solo en inglés reconstruyen el español casi igual (0.92 vs 0.94).
-- Sondas pasan de inglés a español casi sin pérdida.
-- Mismo latente en ~la mitad de los pares de palabras.
-- Latente 9742 (TopK): derrame en imagen y en "effusion"/"derrame".
+- Las SAEs entrenadas solo en inglés funcionan casi igual en español.
+- Lo que aprende una sonda en inglés sirve en español.
+
+*Por qué:* MedGemma (base Gemma 3, multilingüe) representa "derrame" y "effusion" en direcciones parecidas a la
+mitad del modelo; las SAEs aprenden esas direcciones, no las palabras. La caída pequeña viene de que el español se
+parte en más tokens (1.7 vs 1.3 por palabra; hipótesis, no medido).
 """)
 
 md(r"""
@@ -505,11 +517,13 @@ if INTER:
 """)
 
 note(r"""
-- Apagar 1 latente: no cambia nada (concepto repartido).
-- Apagar 16: marcapasos 75 % → 5 % (0 % en todos los tokens); control sin efecto.
-- Ejemplo: dice "esternotomía y clips" en vez de marcapasos.
-- Encenderlo en normales no lo induce: necesario, no suficiente.
-- Límites: n chica, palabras clave, una capa.
+- Apagar un latente no borra el marcapasos del reporte; apagar 16 sí (75 % → 5 %). Un latente al azar no hace nada.
+- Sin esos latentes MedGemma ve "esternotomía y clips": ve metal, no el dispositivo.
+- Encender el latente en una placa normal no hace que lo invente.
+
+*Por qué:* el concepto está repartido en varios latentes (redundancia). Cardiomegalia y derrame necesitan apagarse
+también en el texto porque los tokens del reporte ya leyeron la imagen antes de la capa 17. Que encender uno
+solo no baste es hipótesis: el modelo probablemente también necesita la evidencia visual de otras capas.
 """)
 
 md(r"""
@@ -558,9 +572,11 @@ detectadas por palabras clave; la absorción en imagen depende de reglas de caja
 """)
 
 note(r"""
-- Matryoshka: no gana en reconstrucción ni detección, pero es la más confiable para interpretar.
-- Ya hay evidencia causal.
-- Siguiente: más capas, más estudios, radiólogo (kappa), LLaVA-Med.
+- Matryoshka no gana en reconstrucción ni detección, pero es la más confiable para interpretar.
+- Ya hay evidencia causal de que los latentes controlan lo que escribe el modelo.
+
+*Por qué:* interpretar requiere que el latente de un concepto se active siempre que el concepto está (sin
+absorción ni silencio); eso es justo lo que mejora la estructura anidada de Matryoshka.
 """)
 
 nb = {
