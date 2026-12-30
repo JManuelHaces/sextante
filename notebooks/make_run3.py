@@ -47,6 +47,15 @@ MedGemma 4B, capa 17 del flujo residual. Cuatro preguntas, cada una para cerrar 
 """)
 
 md(r"""
+<a id="arquitecturas"></a>
+## Las arquitecturas que comparamos
+
+![Arquitecturas de SAE: TopK, BatchTopK, JumpReLU y Matryoshka](figs/arquitecturas.png)
+
+*Figura generada con `notebooks/make_fig_arquitecturas.py`.*
+""")
+
+md(r"""
 ## Descubrimientos principales (adelanto)
 
 **Lo más interesante**
