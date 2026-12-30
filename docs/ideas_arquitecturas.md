@@ -351,12 +351,12 @@ causal clara con la intervención que ya funciona. Las ideas 3 y 4 quedan como e
 Ninguna de las cuatro ideas es nueva en general: las cuatro tienen algún trabajo previo en modelos de texto o de
 visión genéricos. Lo nuevo sería aplicarlas a un modelo médico de visión y lenguaje y evaluarlas con lo que ya
 tenemos: cajas de radiólogos, absorción por semilla e intervención sobre el reporte. Revisado el 30 de diciembre de
-2026 a partir de resúmenes; falta leer los textos completos.
+2026 con los textos completos; el detalle está en [`trabajo_previo.md`](trabajo_previo.md).
 
 | Idea | Trabajo más cercano | Qué hicieron | Qué nos quedaría |
 | --- | --- | --- | --- |
 | 1. Por modalidad | [LUCID-SAE](https://arxiv.org/abs/2602.07311) (2026); [Cross-modal feature heterogeneity](https://neurips.cc/virtual/2026/poster/153223) (NeurIPS 2026) | Diccionario compartido imagen-texto con capacidad privada por modalidad; el mismo concepto usa latentes distintos según la modalidad | Hacerlo dentro de Matryoshka, en el residual de un VLM médico (no en CLIP), y medir latentes multimodales como el 9742 |
-| 2. Jerárquica | [HSAE, "From Atoms to Trees"](https://arxiv.org/abs/2602.11881) (2026); [Tree SAE](https://arxiv.org/abs/2605.07922) (2026) | Aprenden SAEs con vínculos padre → hijo explícitos para reducir absorción | La prueba causal: que apagar **un padre** borre el hallazgo del reporte, y árboles validados por radiólogos |
+| 2. Jerárquica | [Tree SAE](https://arxiv.org/abs/2605.07922) (2026); [HSAE](https://arxiv.org/abs/2602.11881) (2026) | **Tree SAE ya implementa la compuerta "el hijo solo se activa si el padre está activo"** con pérdida tipo Matryoshka, en GPT-2; sus padres se asignan por capacidad, no por significado. HSAE aprende padres sin compuerta | Padres con significado clínico, compuerta suave (Tree SAE la deja como trabajo futuro) y la prueba causal de apagar **un padre** en el reporte |
 | 3. Espacial | [S²AE](https://arxiv.org/abs/2607.08605) (2026, por confirmar) | Penalización de sparsity estructurada que agrupa parches por cercanía espacial y atención | Evaluar la localización contra cajas de radiólogos (PadChest-GR) |
 | 4. Crosscoder | [Sparse crosscoders](https://transformer-circuits.pub/2024/crosscoders/index.html) (Anthropic, 2024) | Un diccionario que lee y reconstruye varias capas | Probar si así encender un latente sí induce el hallazgo |
 
@@ -367,7 +367,7 @@ En el dominio médico, lo más cercano a nosotros es:
 
 Cualquier paper tiene que citarlos y explicar en qué se distingue.
 
-**Recomendación con esto en cuenta:** la **idea 2** sigue siendo la mejor apuesta. Ya hay SAEs jerárquicas, pero
-nadie ha mostrado que apagar un padre borre un hallazgo del reporte de un modelo médico. Esa prueba es nuestra
-porque ya tenemos la intervención funcionando. La **idea 1** sirve como experimento rápido, pero su novedad sola
+**Recomendación con esto en cuenta:** la **idea 2** sigue siendo la mejor apuesta, pero como extensión de Tree SAE,
+no como algo nuevo: padres clínicos, compuerta suave y la prueba de que apagar un padre borra el hallazgo del reporte
+de un modelo médico. Esa prueba es nuestra porque ya tenemos la intervención funcionando. La **idea 1** sirve como experimento rápido, pero su novedad sola
 es baja frente a LUCID-SAE.
