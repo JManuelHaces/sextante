@@ -46,6 +46,45 @@ MedGemma 4B, capa 17 del flujo residual. Cuatro preguntas, cada una para cerrar 
    deje de mencionarlo en el reporte, y encenderlo en una radiografía normal debería hacer que lo mencione.
 """)
 
+md(r"""
+## Descubrimientos principales (adelanto)
+
+**Lo más interesante**
+
+1. **Prueba causal.** Apagar los 16 latentes de marcapasos hace que MedGemma deje de mencionarlo (75 % → 5 %);
+   un latente de control no cambia nada. El modelo no se vuelve "ciego": describe "esternotomía y clips
+   quirúrgicos". La SAE separó *"veo metal"* de *"es un marcapasos"*.
+   - Asimetría: apagar borra el hallazgo, pero encenderlo (hasta 20×) no lo crea. Los latentes son
+     **necesarios pero no suficientes**; en texto el *steering* suele funcionar, aquí no.
+2. **Matryoshka: la mejor para interpretar, no para reconstruir** (con 3 semillas). No gana en reconstrucción
+   ni detección, pero no absorbe, desperdicia menos latentes y se calla menos dentro de la lesión.
+3. **Advertencia metodológica.** La absorción de TopK/JumpReLU va de 2 % a 24 % solo con cambiar la semilla:
+   un número de absorción de una sola SAE no es confiable.
+
+**Curioso, pero hay que verificar**
+
+- **No hay absorción en la imagen, solo en el texto.** Sería nuevo (nadie la había medido con cajas de
+  radiólogos), pero hay que descartar que la métrica sea poco sensible en parches.
+- **Latente 9742 (TopK):** mejor detector de derrame en la imagen y uno de los principales para "effusion" y
+  "derrame" en el texto: multimodal y bilingüe a la vez.
+- **SAEs entrenadas solo en inglés sirven en español:** útil para hospitales hispanohablantes.
+
+**Lo débil (no sobrevender)**
+
+- Intervención con pocos estudios (11–40 por hallazgo; 20 con marcapasos) y menciones por palabras clave.
+- Una sola capa (17) y un solo modelo.
+- La sonda nasogástrica casi no se menciona de base (27 %): poca señal.
+
+**Para convertirlo en paper**
+
+1. Curva de cuántos latentes hay que apagar (1, 2, 4, 8, 16, 32) para borrar el hallazgo, TopK vs Matryoshka.
+2. Más estudios por hallazgo y un juez más fino que palabras clave (un LLM que lea el reporte).
+3. Prueba de sensibilidad de la absorción en imagen (absorción plantada), para poder afirmar que no existe.
+
+**Mensaje para los asesores:** Matryoshka da los latentes más confiables, y ya mostramos que esos latentes
+controlan causalmente lo que escribe MedGemma.
+""")
+
 code(r"""
 import json
 import os
