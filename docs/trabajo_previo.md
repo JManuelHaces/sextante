@@ -4,6 +4,33 @@ Leídos en texto completo (arXiv, MICCAI) el 30 de diciembre de 2026. Ninguno mi
 varía semillas en SAEs de TopK o JumpReLU, ni prueba un segundo idioma. Dos papers obligan a acotar lo que decimos:
 PSF-Med (mismo modelo, misma capa) y Tree SAE (la activación padre → hijo ya existe).
 
+## Resumen: qué cambia en nuestra historia
+
+1. **PSF-Med ya intervino MedGemma con SAEs** (mismo modelo, capa 17, Gemma Scope 2). No podemos decir que somos los
+   primeros en eso. Lo nuestro sigue siendo distinto:
+   - borrar un hallazgo concreto del **reporte generado** (ellos usan preguntas sí/no);
+   - la comparación de 1 latente contra 16;
+   - SAEs propias de cuatro arquitecturas.
+2. **La compuerta padre → hijo ya existe** (Tree SAE, en GPT-2). La idea jerárquica pasa a ser una **extensión**, con
+   tres cosas nuestras:
+   - padres con significado clínico;
+   - una compuerta suave;
+   - la prueba de que apagar un padre borra el hallazgo del reporte.
+3. **Semillas:** hay que citar a Ngo & Nguyen, que miden la variación por semilla solo en *transcoders*
+   (Matryoshka vs BatchTopK) y encuentran que ahí Matryoshka pierde su ventaja. En SAEs de TopK y JumpReLU sobre un
+   VLM nadie lo ha medido.
+
+**Se confirma como nuestro:**
+
+- absorción en parches con cajas de radiólogos;
+- transferencia de inglés a español en un modelo médico;
+- Matryoshka por modalidad dentro del residual de un LLM.
+
+Bouzid (Microsoft) no logró quitar el marcapasos restando un solo latente, lo que respalda nuestro "un latente no
+basta".
+
+**Pendiente urgente:** comprobar nuestros números de Gemma Scope (ver "Pendientes" al final).
+
 ## Papers médicos
 
 | Paper | Qué hicieron | Qué nos cruza | Qué no hicieron |
@@ -38,15 +65,28 @@ PSF-Med (mismo modelo, misma capa) y Tree SAE (la activación padre → hijo ya 
 
 ## Pendientes que salieron de la lectura
 
-- **Revisar nuestro Gemma Scope.** PSF-Med reporta 99.5 % de varianza explicada para la misma SAE, capa 17 de
-  MedGemma. Nosotros medimos 72–82 %. Revisamos el código: nuestro `llm.17` es la salida del bloque 17, igual que el
-  punto de lectura de Gemma Scope. La diferencia puede venir de:
-  - cómo calculan la varianza (respecto a la media o no);
-  - que ellos usan solo texto y nosotros incluimos imagen;
-  - un error nuestro.
+- ~~Revisar nuestro Gemma Scope.~~ **Resuelto el 30 de diciembre de 2026: no hay error nuestro.** PSF-Med reporta
+  99.5 % de varianza explicada para la misma SAE; nosotros medíamos 72–82 %. La diferencia es la medida:
+  - ellos calculan el error relativo a **cero** (FVU sin centrar);
+  - nosotros, relativo a la **media** (EV centrada).
 
-  Prueba barata (unos $1 de GPU): medir Gemma Scope sobre texto simple en Gemma 3 4B-it (para el que se entrenó) y
-  en MedGemma, con nuestro mismo código.
+  Como el residual tiene una media muy grande, su medida da números casi perfectos para cualquier SAE. Prueba con
+  `examples/check_gemma_scope.py`, 200 textos por grupo, capa 17, sin el token BOS (resultados en
+  `b2crypt:runs/checks/check_gemma_scope.json`):
+
+  | Modelo y texto | Gemma Scope *medium*: EV centrada | Gemma Scope *medium*: FVU sin centrar | Nuestra TopK 64: EV centrada |
+  | --- | --- | --- | --- |
+  | Gemma 3 4B-it, texto general (Wikipedia) | 0.895 | 0.43 % (PSF-Med: 0.54 %) | 0.812 |
+  | MedGemma, texto general | 0.880 | 0.45 % | 0.792 |
+  | MedGemma, reportes de tórax | 0.845 | 0.46 % | 0.934 |
+
+  - Nuestro código mide bien: Gemma Scope, sobre el modelo y el texto para los que se entrenó, da una EV razonable
+    (0.90), y su FVU sin centrar coincide con la de PSF-Med.
+  - Si se incluye el token BOS, la EV sube a 0.98–0.99 para todas las SAEs, porque su norma es enorme. Por eso lo
+    excluimos.
+  - **Matiz para el paper:** Gemma Scope no es "peor" en general. En texto general supera a nuestras SAEs (0.88 vs
+    0.79–0.82). En reportes médicos queda abajo (0.85 vs 0.93), y la diferencia grande está en los tokens de imagen
+    (0.66–0.79 en las corridas 1 y 2). Es especialización de dominio, y hay que decirlo así.
 - **Probar el *steering* como Bouzid:** sumar la dirección del decoder en todas las posiciones, en lugar de fijar la
   activación solo en la imagen. Así sabremos si "encender no induce el hallazgo" depende del método.
 - **Variar el orden de los datos** además de la semilla, como Ngo & Nguyen.
