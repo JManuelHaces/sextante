@@ -69,11 +69,13 @@ def fit_logistic(
     std = x.std(0).nan_to_num(0.0).clamp_min(1e-8)
     z = (x - mean) / std
     n_pos = float(y.sum())
-    pos_weight = torch.tensor((len(y) - n_pos) / max(n_pos, 1.0), dtype=torch.float64)
+    pos_weight = torch.tensor(
+        (len(y) - n_pos) / max(n_pos, 1.0), dtype=torch.float64, device=x.device
+    )
     pw = float(pos_weight) if balanced else 1.0
     coef = y * pw + (1 - y)  # d loss / d logit = sigmoid * coef - pw * y
-    w = torch.zeros(z.shape[1], dtype=torch.float64, requires_grad=True)
-    b = torch.zeros((), dtype=torch.float64, requires_grad=True)
+    w = torch.zeros(z.shape[1], dtype=torch.float64, device=x.device, requires_grad=True)
+    b = torch.zeros((), dtype=torch.float64, device=x.device, requires_grad=True)
     opt = torch.optim.LBFGS([w, b], lr=1.0, max_iter=max_iter, line_search_fn="strong_wolfe")
 
     def closure() -> Tensor:
