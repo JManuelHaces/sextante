@@ -110,7 +110,23 @@ TOKEN = {0: load(RUN2 / "token_absorption-llm.17.json"),
 PROBE = {0: load(RUN2 / "padchest-gr-probing.json"),
          1: load(RUN3 / "gr-seed1/analysis/probing.json"),
          2: load(RUN3 / "gr-seed2/analysis/probing.json")}
-IMAGE = {s: load(RUN3 / f"seeds/image_absorption-seed{s}.json") for s in (0, 1, 2)}
+def load_image(seed):
+    # un archivo por semilla, o varias partes (semilla 0: una por GPU) que se juntan
+    files = [RUN3 / f"seeds/image_absorption-seed{seed}.json"]
+    files += sorted((RUN3 / "seeds/parts").glob(f"image_absorption-seed{seed}-*.json"))
+    out = None
+    for f in files:
+        d = load(f)
+        if not d:
+            continue
+        if out is None:
+            out = d
+        else:
+            out["saes"].update(d["saes"]); out["summary"].update(d["summary"])
+    return out
+
+
+IMAGE = {s: load_image(s) for s in (0, 1, 2)}
 ENES = load(RUN3 / "padchest-gr-es/analysis/en_es-llm.17.json")
 INTER = load(RUN3 / "intervene/intervene-llm.17.json")
 print("semillas con resultados:",
@@ -357,9 +373,8 @@ code(r"""
 if ENES:
     n0 = next((n for n in ENES["saes"] if n.endswith("k64:topk")), next(iter(ENES["saes"])))
     rows = []
-    for pair in ENES["pairs"] if isinstance(ENES["pairs"], list) else ENES["pairs"]:
-        key = pair if isinstance(pair, str) else "/".join(pair)
-        cells = [key]
+    for key, words in ENES["pairs"].items():
+        cells = [f"{words['en'][0]} / {words['es'][0]}"]
         for n in [m for m in ENES["saes"] if m.split(":")[0].endswith(("k64", "j64")) or "medium" in m]:
             w = ENES["saes"][n]["words"].get(key)
             if not w:
@@ -426,26 +441,69 @@ if INTER:
 """)
 
 code(r"""
-# Ejemplos: el mismo estudio normal, reporte original vs con el latente encendido (dosis más alta con efecto)
+# Ejemplos: el mismo estudio, reporte original vs editado (primero las ablaciones de 16 latentes,
+# luego cualquier condición que haya cambiado la mención)
+ORDER = ["ablate_top16", "ablate_top16_all", "ablate_top3", "ablate", "ablate_all",
+         "steer_20x", "steer_10x", "steer_5x"]
 if INTER:
     for label, e in INTER["concepts"].items():
+        shown = 0
         for n, v in e["saes"].items():
             c = v["conditions"]
-            for k in ("steer_20x", "steer_10x", "steer_5x"):
+            for k in ORDER:
                 ex = (c.get(k) or {}).get("examples") or []
-                if ex:
+                if ex and shown < 1:
                     x = ex[0]
-                    display(Markdown(f"**{label.removeprefix('has_')} · {nice(n)} · {k}**\n\n"
-                                     f"*Original:* {x.get('baseline', x.get('before', ''))[:400]}\n\n"
-                                     f"*Editado:* {x.get('edited', x.get('after', ''))[:400]}"))
-                    break
-            break
+                    display(Markdown(
+                        f"#### {label.removeprefix('has_')} · {nice(n)} · `{k}`\n\n"
+                        f"**Original:** {x.get('baseline', '')[:700]}\n\n"
+                        f"**Editado:** {x.get('edited', '')[:700]}"))
+                    shown += 1
 """)
 
 md(r"""
 ## 5. Conclusiones
 
-*(Se completan con los números de arriba.)*
+**1. Semillas: qué diferencias son reales.**
+* La reconstrucción casi no varía entre semillas (± 0.0003 de EV). Las arquitecturas siguen empatadas en EV
+  (diferencias ≤ 0.007), aunque el orden se repite: TopK ≥ BatchTopK ≥ Matryoshka.
+* **Latentes muertos: diferencia robusta.** Matryoshka 13 % (L0 64) y 21 % (L0 32), contra TopK 29 % / 35 % y
+  JumpReLU 55–71 %.
+* **Absorción por token: Matryoshka ≈ 0 % con las tres semillas** (en las cuatro categorías y en los dos L0).
+  En TopK y JumpReLU a L0 bajo la absorción de anatomía es real pero **varía mucho con la semilla**
+  (TopK 32: 10 ± 10 %; JumpReLU 14: 17 ± 10 %). El *nivel* de absorción de una sola SAE no es confiable; la
+  conclusión "Matryoshka no absorbe y las demás sí, a L0 bajo" sí lo es.
+* Sondas en PadChest-GR: diferencias de ≤ 0.02 AUROC, pequeñas pero estables (d.e. ≈ 0.002–0.005). Con un
+  latente, TopK y JumpReLU quedan ligeramente arriba de Matryoshka (0.73 vs 0.72).
+
+**2. Absorción en la imagen.**
+* Con la definición de Chanin et al. la absorción en parches es **≈ 0 % para todas las SAEs**: cuando el
+  latente principal se calla dentro de la caja, ningún otro latente alineado toma su lugar.
+* Lo que sí distingue: **Matryoshka detecta mejor el hallazgo en el parche** (AUROC k = 1 de 0.79 contra
+  0.70–0.76) y **se calla menos dentro de las cajas** (10 % contra 14–27 %), en las tres semillas. A cambio, sus
+  mapas son un poco menos concentrados (4× el azar contra 5–6×), porque sus latentes principales son más generales.
+* Todas las SAEs propias se concentran 4–6× más en la caja del radiólogo que al azar; Gemma Scope 2.9×.
+
+**3. Inglés vs español.**
+* Las SAEs entrenadas solo con reportes en inglés **reconstruyen el español casi igual** (EV 0.92 vs 0.94).
+  Gemma Scope reconstruye mejor el español que el inglés, pero queda por debajo de las nuestras en ambos.
+* Las sondas **transfieren entre idiomas**: entrenadas en inglés y evaluadas en español pierden poco (k = 16:
+  0.97–0.99). El modelo representa los hallazgos de forma en gran parte independiente del idioma.
+* Para palabras concretas el latente principal coincide en ~50–70 % de los pares (dispositivos, columna,
+  lateralidad sí; atelectasia, infiltrado, "lung/pulmonar" no). El español usa 1.7 tokens por palabra contra 1.3.
+
+**4. Intervención causal.**
+* **Apagar un solo latente casi no cambia el reporte**: el concepto está repartido en varios latentes.
+* **Apagar los 16 latentes de la sonda sí lo borra**: marcapasos 75 % → 5 % (TopK) / 15 % (Matryoshka); con
+  todos los tokens, 0 %. Un latente de control con la misma frecuencia no cambia nada. En el ejemplo, MedGemma deja
+  de ver el marcapasos y describe "esternotomía y clips quirúrgicos": sigue viendo metal, pero no el dispositivo.
+* Cardiomegalia y derrame bajan (70 % → 23–28 %, 65 % → 10–15 %) solo si se apagan en todos los tokens: el
+  texto ya recogió la información desde capas anteriores.
+* **Encender** un latente en estudios normales (hasta 20× su p99) **no induce** el hallazgo: la causalidad es
+  necesaria pero no suficiente desde la capa 17.
+
+**Límites.** Una sola capa (17) y un solo modelo; 11–40 estudios por hallazgo en la intervención; menciones
+detectadas por palabras clave; la absorción en imagen depende de reglas de caja → parche (≥ 50 % de la celda).
 """)
 
 nb = {

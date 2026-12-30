@@ -188,8 +188,9 @@ def encode_sparse(sae: SAE, x: torch.Tensor, device: str, chunk: int = 8192) -> 
 
 
 def auroc_k(tr: torch.Tensor, ytr, ev: torch.Tensor, yev, k: int) -> float:
-    probe = fit_logistic(tr[:, :k], ytr)
-    return _score(probe.logits(ev[:, :k]), yev)[0]
+    dev = "cuda" if torch.cuda.is_available() else "cpu"
+    probe = fit_logistic(tr[:, :k].to(dev), ytr.to(dev))
+    return _score(probe.logits(ev[:, :k].to(dev)).cpu(), yev)[0]
 
 
 def sae_name(folder: Path) -> str:
@@ -218,6 +219,12 @@ def main() -> None:
     parser.add_argument("--min-eval-studies", type=int, default=5)
     parser.add_argument("--min-child", type=int, default=30, help="eval patches per child")
     parser.add_argument("--out", type=Path, default=None)
+    parser.add_argument(
+        "--probe-cache",
+        type=Path,
+        default=None,
+        help="dense probes per concept (default: image_probes-<point>.pt next to the output)",
+    )
     args = parser.parse_args()
 
     sextante.get_logger()
@@ -304,14 +311,21 @@ def main() -> None:
     x_ev = split["eval"]["acts"]  # all eval patches (bf16), for maps and probes
     print(f"train subset {len(tr_sel)} patches; eval {len(x_ev)} patches")
 
+    base = args.out.parent if args.out else args.run / "analysis"
+    cache_path = args.probe_cache or base / f"image_probes-{args.point}.pt"
+    cache = torch.load(cache_path) if Path(cache_path).exists() else {}
+    n_cached = len(cache)
     info = {}
     for c, m in concepts.items():
         pos, neg = lab_tr[c]
         keep = pos[tr_sel] | neg[tr_sel]
         rows = keep.nonzero(as_tuple=True)[0]
         ytr = pos[tr_sel][rows]
-        probe = fit_logistic(x_tr[rows].to(device), ytr.to(device))
-        probe = LogisticProbe(*(t.cpu() for t in (probe.mean, probe.std, probe.weight, probe.bias)))
+        if c in cache:  # dense probes do not depend on the SAE: reuse them across runs
+            probe = LogisticProbe(*(t.to(device) for t in cache[c]))
+        else:
+            probe = fit_logistic(x_tr[rows].to(device), ytr.to(device))
+            cache[c] = tuple(t.cpu() for t in (probe.mean, probe.std, probe.weight, probe.bias))
         epos, eneg = lab_ev[c]
         ep = epos.nonzero(as_tuple=True)[0]
         en = eneg.nonzero(as_tuple=True)[0]
@@ -320,7 +334,7 @@ def main() -> None:
         yev = torch.cat([torch.ones(len(ep)), torch.zeros(len(en))]).bool()
         logits = torch.cat(
             [
-                probe.logits(x_ev[ev_rows[i : i + 16384]].float())
+                probe.logits(x_ev[ev_rows[i : i + 16384]].to(device).float()).cpu()
                 for i in range(0, len(ev_rows), 16384)
             ]
         )
@@ -353,6 +367,11 @@ def main() -> None:
             f"recognised {info[c]['recognised']:.2f}, children {list(children)}",
             flush=True,
         )
+
+    if len(cache) > n_cached:
+        Path(cache_path).parent.mkdir(parents=True, exist_ok=True)
+        torch.save(cache, cache_path)
+        print(f"saved dense probes to {cache_path}")
 
     saes = {sae_name(Path(f)): (Path(f), False) for f in args.saes}
     saes |= {f"gemma-scope:{Path(f).name}": (Path(f), True) for f in args.gemma_scope}
