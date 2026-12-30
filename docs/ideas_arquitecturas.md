@@ -7,6 +7,125 @@ dos primeras son las más baratas y las mejor motivadas. Antes de elegir hay que
 > Los diagramas de flujo usan Mermaid: se ven en GitHub, y en VS Code con la extensión
 > *Markdown Preview Mermaid Support*.
 
+## Parte 1. Cómo funcionan las SAEs que usamos
+
+Todo lo de esta parte describe el código de `src/sextante/sae/` (`model.py`, `train.py`) con la configuración de
+las corridas 1 a 3.
+
+### Qué entra
+
+Un **vector por token**: el flujo residual de MedGemma 4B en la capa 17, 2,560 números.
+
+- Para cada estudio, MedGemma lee la radiografía (256 tokens de imagen, uno por parche de 16 × 16), el prompt y el
+  reporte del radiólogo (*teacher forcing*). Cada uno de esos tokens produce un vector.
+- La SAE no sabe de qué estudio viene un vector, ni si es imagen o texto. Entrena con lotes de **4,096 tokens
+  mezclados** al azar.
+- Antes de entrar, cada vector se multiplica por una escala fija `s`, elegida para que la norma media sea √2560.
+  El primer token de cada estudio (BOS) se excluye porque su norma es enorme.
+
+### Qué se hace, paso a paso (igual en las cuatro)
+
+```mermaid
+flowchart LR
+    x["x<br/>[2,560]"] --> s["× s<br/>(escala fija)"]
+    s --> c["− b_dec<br/>(centrar)"]
+    c --> e["× W_enc + b_enc<br/>[2,560 × 16,384]"]
+    e --> pre["pre-activaciones<br/>[16,384]"]
+    pre --> act["REGLA DE<br/>ACTIVACIÓN"]
+    act --> f["f: latentes<br/>[16,384], casi todos 0"]
+    f --> d["× W_dec + b_dec<br/>[16,384 × 2,560]"]
+    d --> xh["x̂ / s<br/>[2,560]"]
+```
+
+| Paso | Operación | Forma | Qué significa |
+| --- | --- | --- | --- |
+| 1 | `x_s = s · x` | [2,560] | Normalizar la escala |
+| 2 | `pre = (x_s − b_dec) · W_enc + b_enc` | [16,384] | Un puntaje por latente: "cuánto se parece este token al concepto i" |
+| 3 | `f = regla(pre)` | [16,384] | Se queda con unos pocos puntajes (≈ L0) y el resto en 0. **Es lo único que cambia entre arquitecturas** |
+| 4 | `x̂_s = f · W_dec + b_dec` | [2,560] | Suma de las direcciones de los latentes activos, pesadas por su activación |
+| 5 | `x̂ = x̂_s / s` | [2,560] | De vuelta a las unidades del modelo |
+
+**Lo que se aprende** (unos 84 M de parámetros):
+
+- `W_enc` [2,560 × 16,384]: cómo detectar cada concepto.
+- `W_dec` [16,384 × 2,560]: cada fila es la **dirección** de un latente en el residual, con norma 1. Es lo que se
+  suma o se quita en una intervención.
+- `b_enc` [16,384] y `b_dec` [2,560]: sesgos. `b_dec` empieza en la media de los datos.
+- Solo JumpReLU: un umbral `θ` por latente [16,384].
+
+**Cómo se entrena:**
+
+- Optimizador Adam con tasa de aprendizaje 2·10⁻⁴: crece los primeros 1,000 pasos y baja a 0 en el último 20 %.
+- 2,441 pasos de 4,096 tokens, o sea 10 M de tokens.
+- `W_enc` empieza como la transpuesta de `W_dec`.
+- Después de cada paso, las filas de `W_dec` se vuelven a normalizar a 1.
+
+### Qué sale
+
+- **`f`**: qué conceptos hay en el token y con qué intensidad. Es lo que interpretamos.
+- **`x̂`**: la reconstrucción. Con ella se mide qué tan fiel es la SAE (EV, y la pérdida del modelo al sustituir
+  `x` por `x̂`).
+
+Cómo usamos `f` en los análisis:
+
+| Análisis | Qué hace con `f` |
+| --- | --- |
+| Sondas dispersas | Predicen un hallazgo con solo k columnas de `f` (máximo por estudio) |
+| Mapas en la imagen | Toman el latente i en los 256 parches de la imagen → rejilla de 16 × 16 |
+| Absorción | ¿El latente principal está en 0 cuando el concepto sí está? ¿Otro latente lo cubre? |
+| Intervención | `x' = x + (f' − f) · W_dec / s`: se cambia solo la contribución de los latentes editados y se conserva el error de la SAE |
+
+### La regla de activación y la pérdida de cada arquitectura
+
+| | TopK | BatchTopK | JumpReLU | Matryoshka |
+| --- | --- | --- | --- | --- |
+| **Regla al entrenar** | Por token, los k mayores de `pre` | Los k × 4,096 mayores de todo el lote | `f_i = pre_i` si `pre_i > θ_i`, si no 0 | Igual que BatchTopK |
+| **Regla en uso** | La misma | Umbral global τ (promedio móvil del menor valor que se quedaba) | La misma | Igual que BatchTopK |
+| **Pérdida** | Error de reconstrucción + 1/32 · aux | Igual que TopK | Error + λ · L0 | Promedio del error de los prefijos 1,024, 4,096 y 16,384 + 1/32 · aux |
+| **Cómo se fija la dispersión** | k exacto por token | k en promedio | Indirecto, con λ | k en promedio |
+| **Qué se ajusta** | k | k | λ y el θ inicial (calibrados) | k y los prefijos |
+
+- **aux** (pérdida auxiliar de TopK): los latentes que no se activaron en el último millón de tokens cuentan como
+  "muertos". A los 1,280 muertos con puntaje más alto se les pide reconstruir el error que quedó, para revivirlos.
+- **L0 de JumpReLU**: contar latentes activos no tiene derivada. Se usa un estimador *straight-through*: el
+  gradiente hacia θ se aproxima con un rectángulo de ancho 0.05 alrededor del umbral. λ crece de 0 a su valor en
+  los primeros 1,000 pasos. Por eso JumpReLU no cae exactamente en el L0 buscado (quedó en 14, 26 y 51 contra 32,
+  64 y 128).
+- **Matryoshka** no es otra regla de activación: es la misma de BatchTopK con otra pérdida. El error se calcula
+  tres veces, usando solo los primeros 1,024 latentes, luego los primeros 4,096 y luego todos. Así, los primeros
+  latentes están obligados a explicar lo más que puedan por sí solos.
+- **Gemma Scope 2** es JumpReLU entrenada por Google sobre texto general con Gemma 3 4B-it. Nosotros solo la
+  usamos; no la entrenamos.
+
+### Ejemplo de juguete (4 dimensiones, 6 latentes, k = 2)
+
+```
+x_s − b_dec            = [ 1.0,  0.2, -0.5,  0.8]
+pre = (·) W_enc + b_enc = [ 2.1, -0.3,  0.9,  1.7,  0.1,  0.4]   ← 6 puntajes
+
+TopK (k = 2)       → f = [ 2.1,  0,    0,    1.7,  0,    0  ]   (los 2 mayores)
+JumpReLU (θ = 0.5)  → f = [ 2.1,  0,    0.9,  1.7,  0,    0  ]   (los que pasan su umbral)
+Matryoshka (prefijo 2 y 6):
+  error con f[:2]  = solo el latente 1 reconstruye  → debe ser "lo general"
+  error con f[:6]  = latentes 1 y 4               → el 4 agrega el detalle
+
+x̂_s = 2.1 · W_dec[1] + 1.7 · W_dec[4] + b_dec
+```
+
+### Las perillas: dónde se puede inventar algo
+
+Cualquier arquitectura nueva cambia una o más de estas piezas. Las cuatro ideas de abajo están en esta tabla.
+
+| Perilla | Hoy | Ejemplos de cambio |
+| --- | --- | --- |
+| Qué entra | Un token de una capa, sin contexto | Tokens de imagen y texto por separado (idea 1); los 256 parches de un estudio juntos (idea 3); varias capas a la vez (idea 4) |
+| La regla de activación | TopK, BatchTopK o umbral | Activación condicionada a otro latente (idea 2); un k distinto por modalidad (idea 1) |
+| La estructura del diccionario | Plano, o prefijos anidados | Bloques por modalidad (idea 1); árbol padre-hijo (idea 2) |
+| La pérdida | Reconstrucción + dispersión | Términos espaciales (idea 3); reconstruir otras capas (idea 4); alinear con etiquetas o cajas |
+| Qué sale | Reconstrucción de la misma capa | Reconstrucción de varias capas (idea 4), o de la salida de un bloque (*transcoder*) |
+
+## Parte 2. Las ideas
+
 ## Punto de partida: lo que vimos
 
 | # | Observación (corrida) | Qué sugiere |
